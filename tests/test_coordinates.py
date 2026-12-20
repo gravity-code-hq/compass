@@ -10,12 +10,12 @@ import asyncio
 
 import pytest
 
-from freefall.brain import Brain, BrainConfig, system_prompt
-from freefall.capture.ring import FrameRing
-from freefall.clock import SessionClock
-from freefall.act.executor import Executor
-from freefall.act.quartz import DryRunBackend
-from freefall.commands import (
+from compass.brain import Brain, BrainConfig, system_prompt
+from compass.capture.ring import FrameRing
+from compass.clock import SessionClock
+from compass.act.executor import Executor
+from compass.act.quartz import DryRunBackend
+from compass.commands import (
     NORM1000,
     PIXELS,
     Command,
@@ -25,13 +25,13 @@ from freefall.commands import (
     parse_all,
     parse_line,
 )
-from freefall.config import Config
-from freefall.decide.fake import FakeDecider
-from freefall.providers import get_provider
-from freefall.providers.fake import FakeProvider
-from freefall.safety.gate import SafetyGate
-from freefall.safety.killswitch import KillSwitch
-from freefall.types import Frame
+from compass.config import Config
+from compass.decide.fake import FakeDecider
+from compass.providers import get_provider
+from compass.providers.fake import FakeProvider
+from compass.safety.gate import SafetyGate
+from compass.safety.killswitch import KillSwitch
+from compass.types import Frame
 from brain_host import as_brain_host
 
 
@@ -212,7 +212,7 @@ def test_prompt_names_the_grid_only_for_grid_models():
 
 def test_prompt_uses_menus_by_keyboard_and_its_keys_parse(monkeypatch):
     from types import SimpleNamespace
-    from freefall import platforms
+    from compass import platforms
 
     monkeypatch.setattr(platforms, "sys", SimpleNamespace(platform="darwin"))
     for space in (PIXELS, NORM1000):

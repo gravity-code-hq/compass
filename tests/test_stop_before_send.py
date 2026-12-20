@@ -19,20 +19,20 @@ import time
 
 import pytest
 
-from freefall.act.executor import Executor, ExecResult
-from freefall.act.quartz import DryRunBackend
-from freefall.brain import Brain, BrainConfig
-from freefall.brain.loop import ANSWER_GRACE_S, RETURN_KEYCODES, ActionTiming
-from freefall.capture.ring import FrameRing
-from freefall.clock import SessionClock
-from freefall.commands import parse_line
-from freefall.decide.fake import FakeDecider
-from freefall.elements import parse_table
+from compass.act.executor import Executor, ExecResult
+from compass.act.quartz import DryRunBackend
+from compass.brain import Brain, BrainConfig
+from compass.brain.loop import ANSWER_GRACE_S, RETURN_KEYCODES, ActionTiming
+from compass.capture.ring import FrameRing
+from compass.clock import SessionClock
+from compass.commands import parse_line
+from compass.decide.fake import FakeDecider
+from compass.elements import parse_table
 from coarse_clock import as_windows_clock
-from freefall.providers.fake import FakeProvider
-from freefall.safety.gate import AX_FOCUS_FAILED, SafetyGate
-from freefall.safety.killswitch import KillSwitch
-from freefall.types import Frame
+from compass.providers.fake import FakeProvider
+from compass.safety.gate import AX_FOCUS_FAILED, SafetyGate
+from compass.safety.killswitch import KillSwitch
+from compass.types import Frame
 
 from brain_host import as_brain_host
 from test_brain import DISPLAY
@@ -497,7 +497,7 @@ class LabelSession:
 
 @pytest.mark.parametrize("how", [None, "stop", "interrupt"])
 def test_a_stop_while_the_label_goes_out_posts_nothing(how):
-    from freefall.server.dispatch import WireSink
+    from compass.server.dispatch import WireSink
 
     holder = {}
     brain, gate, _, ks = build()
@@ -517,8 +517,8 @@ def test_a_stop_while_the_label_goes_out_posts_nothing(how):
 
 
 def test_the_session_brain_gives_its_sink_the_stop_check():
-    from freefall.config import Config
-    from freefall.server.session import Session
+    from compass.config import Config
+    from compass.server.session import Session
 
     b = Session(Config(provider="fake", decider="fake")).brain()
     assert b.executor.stopping == b._stopping

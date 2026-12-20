@@ -7,14 +7,14 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from freefall import cli, providers
-from freefall.act import backend
-from freefall.act.quartz import DryRunBackend
-from freefall.capture import backends, displays
-from freefall.config import Config
-from freefall.providers.fake import FakeProvider
-from freefall.telemetry import read_run
-from freefall.types import DisplayGeometry
+from compass import cli, providers
+from compass.act import backend
+from compass.act.quartz import DryRunBackend
+from compass.capture import backends, displays
+from compass.config import Config
+from compass.providers.fake import FakeProvider
+from compass.telemetry import read_run
+from compass.types import DisplayGeometry
 
 
 @pytest.mark.parametrize("when", ["startup", "between turns", "during turn"])

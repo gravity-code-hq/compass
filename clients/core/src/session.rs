@@ -23,7 +23,7 @@ use crate::transport::{Incoming, Transport};
 
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
-    /// `client` in session.create, e.g. "freefall-windows/0.2".
+    /// `client` in session.create, e.g. "compass-windows/0.2".
     pub client_name: String,
     pub mode: Mode,
     pub scope: CaptureScope,
@@ -54,16 +54,16 @@ impl ClientConfig {
 
 /// `start` with an owner token, when the brain did not prove it holds it.
 pub const NOT_OURS: &str = "brain not verified: the program at the brain's address did not prove it is the brain \
-     this launch started, so nothing was sent. Another program may hold the port; close Freefall and start it again";
+     this launch started, so nothing was sent. Another program may hold the port; close Compass and start it again";
 
 /// The brain's close reason when it serves only the app that started it
 /// (in the brain's server/__init__.py).
 const OWNER_ONLY_REASON: &str = "serves only the app that started it";
 
-/// Said instead of a bare close when another Freefall's brain holds the port.
-pub const ANOTHER_FREEFALL: &str = "another Freefall is running, and its brain serves only the Freefall that started it, \
-     so this run sent nothing. Close that Freefall first (on Windows, the \"Freefall brain\" window on the taskbar), \
-     then start Freefall again";
+/// Said instead of a bare close when another Compass's brain holds the port.
+pub const ANOTHER_COMPASS: &str = "another Compass is running, and its brain serves only the Compass that started it, \
+     so this run sent nothing. Close that Compass first (on Windows, the \"Compass brain\" window on the taskbar), \
+     then start Compass again";
 
 fn closed(reason: Option<String>) -> String {
     match reason {
@@ -72,11 +72,11 @@ fn closed(reason: Option<String>) -> String {
     }
 }
 
-/// A session refused because another Freefall started the brain gets the
+/// A session refused because another Compass started the brain gets the
 /// plain words; any other error stays as it is.
-fn another_freefall(error: String) -> String {
+fn another_compass(error: String) -> String {
     if error.contains(OWNER_ONLY_REASON) {
-        ANOTHER_FREEFALL.into()
+        ANOTHER_COMPASS.into()
     } else {
         error
     }
@@ -251,7 +251,7 @@ impl<T: Transport> Client<T> {
         let deadline = Instant::now() + timeout;
         let Some(expected) = expected else {
             while Instant::now() < deadline {
-                let event = self.pump(deadline - Instant::now()).map_err(another_freefall)?;
+                let event = self.pump(deadline - Instant::now()).map_err(another_compass)?;
                 if let Some(BrainEvent::SessionCreated(c)) = event {
                     return Ok(c);
                 }
@@ -269,7 +269,7 @@ impl<T: Transport> Client<T> {
                 Ok(Some(Incoming::Text(t))) => t,
                 Ok(Some(Incoming::Closed)) => {
                     let why = closed(self.t.close_reason());
-                    return Err(another_freefall(format!("{NOT_OURS} ({why})")));
+                    return Err(another_compass(format!("{NOT_OURS} ({why})")));
                 }
                 Err(e) => return Err(format!("{NOT_OURS} ({e})")),
             };

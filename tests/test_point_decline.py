@@ -10,10 +10,10 @@ import asyncio
 
 import pytest
 
-from freefall.act.executor import ExecResult
-from freefall.config import Config
-from freefall.decide import get_decider
-from freefall.point.dexter import PointResult
+from compass.act.executor import ExecResult
+from compass.config import Config
+from compass.decide import get_decider
+from compass.point.dexter import PointResult
 
 from test_brain import make
 

@@ -4,10 +4,10 @@ import asyncio
 
 import pytest
 
-from freefall.capture.gate import fit_size
-from freefall.commands import Command, parse_all
-from freefall.providers.fake import DEMO_SCRIPT, FakeProvider, create
-from freefall.types import Frame
+from compass.capture.gate import fit_size
+from compass.commands import Command, parse_all
+from compass.providers.fake import DEMO_SCRIPT, FakeProvider, create
+from compass.types import Frame
 
 
 def reply(provider, *images):
@@ -30,7 +30,7 @@ def reply(provider, *images):
     ],
 )
 def test_demo_fits_latest_frame(monkeypatch, display, target):
-    monkeypatch.delenv("FREEFALL_FAKE_SCRIPT_FILE", raising=False)
+    monkeypatch.delenv("COMPASS_FAKE_SCRIPT_FILE", raising=False)
     provider = create("demo", None)
     w, h = fit_size(*display, 1280)
     normal = Frame(b"", 1280, 720, 0)

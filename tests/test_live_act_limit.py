@@ -8,11 +8,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from freefall.capture.ring import FrameRing
-from freefall.clock import SessionClock
-from freefall.live.agent import ACT_LINE_LIMIT, TOOLS, LiveAgent
-from freefall.live.base import LiveEvent
-from freefall.live.fake import FakeLiveBackend
+from compass.capture.ring import FrameRing
+from compass.clock import SessionClock
+from compass.live.agent import ACT_LINE_LIMIT, TOOLS, LiveAgent
+from compass.live.base import LiveEvent
+from compass.live.fake import FakeLiveBackend
 
 
 def recording_agent():

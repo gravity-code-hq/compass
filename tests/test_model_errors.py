@@ -8,13 +8,13 @@ import json
 import httpx
 import pytest
 
-from freefall.brain import RunResult
-from freefall.config import Config
-from freefall.providers import _http, get_provider
-from freefall.providers.base import Message, ProviderError
-from freefall.redact import error_text
-from freefall.server.session import failure_message
-from freefall.types import Frame
+from compass.brain import RunResult
+from compass.config import Config
+from compass.providers import _http, get_provider
+from compass.providers.base import Message, ProviderError
+from compass.redact import error_text
+from compass.server.session import failure_message
+from compass.types import Frame
 
 import test_brain
 
