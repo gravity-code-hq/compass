@@ -3,6 +3,7 @@
 One command per line; a line is executed as soon as its newline arrives.
 
     move X Y            click X Y [left|right|middle] [xN]     double X Y
+    move X Y ms=N       (the pointer glides there over N ms instead of jumping)
     drag X1 Y1 X2 Y2    scroll X Y DX DY                        type "text"
     drag X1 Y1 X2 Y2 X3 Y3 ... [ms=N]   (press at the first point, pass through
                                          each next point in order, let go at the
@@ -103,6 +104,8 @@ MAX_STROKE_POINTS = 40
 # same line, so their parsers hold the same two limits.
 MAX_DRAG_POINTS = MAX_STROKE_POINTS
 MAX_DRAG_MS = 10_000
+# The longest a timed move (`move X Y ms=N`) may take: the same as a drag.
+MAX_MOVE_MS = MAX_DRAG_MS
 # ASCII only, spelled out, so every parser reads the same lines: under re.I
 # `s` also matches U+017F, and `\d` (as in _NUM) matches digits of any script.
 _DRAG_MS = re.compile(r"[mM][sS]=([0-9]{1,6})")
@@ -457,7 +460,18 @@ def parse_line(
             return bad(f"{verb} needs X Y") if tokens and re.match(_NUM, tokens[0]) else None
         if not in_bounds(*xy):
             return bad(f"point {xy[0]},{xy[1]} outside screenshot")
-        return Command(verb, {"x": xy[0], "y": xy[1]}, raw, index)
+        where: dict[str, Any] = {"x": xy[0], "y": xy[1]}
+        # `move X Y ms=N`: a last token of that form (ASCII only, as for drag)
+        # is the time the move takes. Anything else after X Y is ignored, as
+        # it always was.
+        if verb == "move" and len(tokens) > 2 and (glide := _DRAG_MS.fullmatch(tokens[-1])):
+            move_ms = int(glide.group(1))
+            if not 1 <= move_ms <= MAX_MOVE_MS:
+                return bad(f"move ms must be 1-{MAX_MOVE_MS}")
+            if len(tokens) != 3:
+                return bad("move takes X Y ms=N")
+            where["ms"] = move_ms
+        return Command(verb, where, raw, index)
 
     if verb == "click":
         xy = _nums(tokens, 2)
@@ -621,7 +635,8 @@ def format_command(cmd: Command) -> str:
         return draw.format_line(cmd)
     a = cmd.args
     if cmd.verb in {"move", "double"}:
-        return f"{cmd.verb} {a['x']} {a['y']}"
+        timed = f" ms={a['ms']}" if a.get("ms") is not None else ""
+        return f"{cmd.verb} {a['x']} {a['y']}{timed}"
     if cmd.verb == "click":
         tail = f" {a['button']}" + (f" x{a['count']}" if a["count"] > 1 else "")
         return f"click {a['x']} {a['y']}{tail}"

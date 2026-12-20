@@ -138,9 +138,8 @@ def test_resolver_retries_when_a_changed_frame_arrives(monkeypatch):
         resolver = Resolver(query, None, ring.newest, ring=ring)
 
         async def waiting_for_a_frame():
-            # Loop turns, not a wall-clock sleep: on Windows a 10 ms sleep can
-            # end within one turn (the clock ticks every 15.6 ms), before the
-            # resolver has run. A push takes the ring's waiters; the resolver
+            # Loop turns, not a wall-clock sleep: a short sleep can end before
+            # the resolver has run. A push takes the ring's waiters; the resolver
             # is back to waiting once it has registered again.
             for _ in range(10_000):
                 if ring._waiters or lookup.done():

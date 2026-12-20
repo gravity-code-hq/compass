@@ -144,7 +144,10 @@ struct SettingsView: View {
                     Text("Allows Compass to use your mouse and keyboard. Press Esc twice to stop.").font(T.callout).foregroundStyle(P.ink2)
                 }
             }
-            LabeledContent("Stop") { Text("Esc twice, always on").foregroundStyle(P.ink2) }
+            LabeledContent("Stop") {
+                Text(state.companion.stop.map { "Esc twice, always on. Also \($0.display)." } ?? "Esc twice, always on")
+                    .foregroundStyle(P.ink2)
+            }
             VStack(alignment: .leading, spacing: 4) {
                 Picker("Pointer tolerance", selection: $state.pointerTolerance) {
                     ForEach(PointerTolerance.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -268,12 +271,16 @@ struct SettingsView: View {
                     Text(Disclosure.appNotesLine(recipient: state.notesRecipient))
                         .font(T.callout).foregroundStyle(P.ink2)
                 }
+                if let line = state.instructionsSentLine {
+                    Text(line).font(T.callout).foregroundStyle(P.ink2)
+                }
             }
             Section(header: FormHeader("What the model sees")) {
                 Toggle("Let the model see Compass", isOn: $state.letModelSeeCompass)
                 Text("Off: the pills and popover are hidden from screen capture.").font(T.callout).foregroundStyle(P.ink2)
             }
             memorySection
+            instructionsSection
             appNotesSection
             Section(header: FormHeader("Permissions")) {
                 let granted = state.currentPermissions()
@@ -327,6 +334,13 @@ struct SettingsView: View {
                         if let s { state.companion.talk = s }
                     }
                 }
+                LabeledContent("Stop the running task") {
+                    ShortcutRecorder(current: state.companion.stop, others: [state.companion.talk, state.companion.open],
+                                     clearable: true) { s in
+                        state.companion.stop = s
+                    }
+                }
+                LabeledContent("Stop everything") { Keycap(text: "Esc Esc") }
                 LabeledContent("Open the command box") {
                     ShortcutRecorder(current: state.companion.open, others: [state.companion.talk, state.companion.stop],
                                      clearable: true) { s in
@@ -334,19 +348,17 @@ struct SettingsView: View {
                     }
                 }
                 if let note = state.openShortcutNote { Text(note).font(T.callout).foregroundStyle(P.cutaway) }
-                LabeledContent("Stop everything") { Keycap(text: "Esc Esc") }
-                LabeledContent("Also stop with") {
-                    ShortcutRecorder(current: state.companion.stop, others: [state.companion.talk, state.companion.open],
-                                     clearable: true) { s in
-                        state.companion.stop = s
-                    }
-                }
                 LabeledContent("Confirm / cancel") { HStack { Keycap(text: "Return"); Keycap(text: "Esc") } }
                 if let note = state.shortcutNote { Text(note).font(T.callout).foregroundStyle(P.cutaway) }
-                Text("Esc twice always stops everything and cannot be changed. Shortcuts macOS already uses (Spotlight, screenshots, app switching and others) are refused.")
+                Text("Esc twice always stops everything and cannot be changed or removed. The stop shortcut stops the running task the same way from any app. Shortcuts macOS already uses (Spotlight, screenshots, app switching and others) are refused, and each Compass shortcut needs its own keys.")
                     .font(T.callout).foregroundStyle(P.ink2)
                 if state.companion.talk != .defaultTalk {
                     Button("Restore ⌃Space") { state.companion.talk = .defaultTalk }.buttonStyle(LinkButton())
+                }
+                if state.companion.stop != .defaultStop,
+                   StopShortcut.problem(.defaultStop, talk: state.companion.talk, open: state.companion.open) == nil {
+                    Button("Restore \(Shortcut.defaultStop.display) for stop") { state.companion.stop = .defaultStop }
+                        .buttonStyle(LinkButton())
                 }
             }
         }
@@ -370,6 +382,13 @@ struct SettingsView: View {
                     ForEach(microphoneList) { Text($0.name).tag($0.uid) }
                     if let uid = state.companion.microphoneUID, MicrophoneChoice.resolve(uid: uid, in: microphoneList) == nil {
                         Text("Not connected (system default)").tag(uid)
+                    }
+                }
+                Toggle(isOn: $state.listeningSounds) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Play a sound when listening starts and stops")
+                        Text("For push to talk. The microphone opens right after the start sound, so the sound is never recorded.")
+                            .font(T.callout).foregroundStyle(P.ink2)
                     }
                 }
                 LabeledContent("Format") { Text("24 kHz mono, 40 ms chunks").font(T.mono).foregroundStyle(P.ink2) }
@@ -474,6 +493,10 @@ struct SettingsView: View {
         }
         .onAppear { memoryContents = state.memory.load() }
     }
+
+    /// Standing instructions: the user's own words for every request
+    /// (InstructionsSection.swift).
+    var instructionsSection: some View { InstructionsSection(state: state) }
 
     /// Per-app notes (#143): the brain keeps them and sends an app's notes
     /// only while that app is the one Compass works in or the one in front.

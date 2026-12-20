@@ -21,8 +21,7 @@ from compass.server.dispatch import WireGate, stale
 from compass.commands import parse_line
 
 # Use a shortcut that triggers the real platform's confirmation rule.
-# A Mac delete shortcut the gate always asks about; the tests using it run as a
-# Mac brain (brain_host.as_brain_host), on every runner.
+# A delete shortcut the gate always asks about.
 DELETE = "press cmd+delete"
 
 
@@ -116,19 +115,101 @@ def test_streaming_and_audio(monkeypatch):
     asyncio.run(run())
 
 
-def test_nack_stops_pending_and_requires_fresh_frame():
+def test_a_touch_pauses_the_task_and_it_goes_on_from_a_fresh_frame(monkeypatch):
+    """The user touches the mouse while a line is out: the line is dropped,
+    the task waits until they are still, then plans again from a picture
+    taken after the touch. The task is not stopped."""
+    monkeypatch.setattr("compass.brain.loop.TAKEOVER_QUIET_S", 0.05)
+
     async def run():
         async with client() as (ws, s):
             await send(ws, "input.text.append", text="test")
-            await until(ws, "computer.commands")
-            await send(ws, "computer.input.nack", scope="user-input", cmd_ids=[])
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            job = s.job
+            await send(ws, "computer.input.nack", scope="user-input", cmd_ids=[c["cmd_id"]], released=[])
             await until(ws, "computer.label.updated", label="Paused")
+            assert s.takeover_t is not None and not job.done()
+            await until(ws, "computer.label.updated", label="Thinking")
+            assert s.takeover_t is None and not s.pending
+            # The ring stamps frames with SessionClock.now(): wait a moment so
+            # this frame is newer.
+            await asyncio.sleep(0.02)
+            await ws.send(frame(18))
+            assert (await until(ws, "computer.commands"))["cmds"][0]["seq"] == 18
+            assert s.job is job and not job.done() and s.current is not None
+
+    asyncio.run(run())
+
+
+def test_the_planner_is_told_its_line_was_cut_short(monkeypatch):
+    monkeypatch.setattr("compass.brain.loop.TAKEOVER_QUIET_S", 0.05)
+    seen = []
+
+    class Planner(FakeProvider):
+        async def stream(self, messages, **kw):
+            seen.append(messages[-1].content)
+            yield "click 4 6\n" if len(seen) == 1 else 'done "ok"\n'
+
+    monkeypatch.setattr("compass.server.session.get_provider", lambda *_: Planner())
+
+    async def run():
+        async with client() as (ws, s):
+            await send(ws, "input.text.append", text="test")
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            await send(ws, "computer.input.nack", scope="user-input", cmd_ids=[c["cmd_id"]], released=[])
+            await until(ws, "computer.label.updated", label="Thinking")
+            await asyncio.sleep(0.02)
+            await ws.send(frame(18))
+            await ack(ws, (await until(ws, "computer.commands"))["cmds"][0])
+            await until(ws, "task.updated", state="done")
+
+    asyncio.run(run())
+    assert "was cut short when the user touched the mouse or keyboard" in seen[1]
+    assert "The user interrupted" in seen[1]
+
+
+def test_a_user_who_keeps_at_it_takes_the_task_over(monkeypatch):
+    """Touches that keep coming hold the task paused; past the limit it stops."""
+    monkeypatch.setattr("compass.brain.loop.TAKEOVER_QUIET_S", 0.2)
+    monkeypatch.setattr("compass.brain.loop.TAKEOVER_LIMIT_S", 0.3)
+
+    async def run():
+        async with client() as (ws, s):
+            await send(ws, "input.text.append", text="test")
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+
+            async def touching():
+                ids = [c["cmd_id"]]
+                while True:
+                    await send(ws, "computer.input.nack", scope="user-input", cmd_ids=ids, released=[])
+                    ids = []
+                    await asyncio.sleep(0.05)
+
+            hands = asyncio.create_task(touching())
+            try:
+                await until(ws, "task.updated", state="stopped")
+            finally:
+                hands.cancel()
+            assert s.job.done() and s.takeover_t is None
+
+    asyncio.run(run())
+
+
+def test_esc_twice_still_stops_a_paused_task(monkeypatch):
+    monkeypatch.setattr("compass.brain.loop.TAKEOVER_QUIET_S", 30)
+
+    async def run():
+        async with client() as (ws, s):
+            await send(ws, "input.text.append", text="test")
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            await send(ws, "computer.input.nack", scope="user-input", cmd_ids=[c["cmd_id"]], released=[])
+            await until(ws, "computer.label.updated", label="Paused")
+            await send(ws, "computer.input.nack", scope="escape", cmd_ids=[], released=[])
             await until(ws, "task.updated", state="stopped")
             assert not s.pending and s.job.done()
+            # A new request starts clean, from a fresh frame.
             await send(ws, "input.text.append", text="retry")
             await until(ws, "computer.label.updated", label="Thinking")
-            # The ring stamps frames with SessionClock.now(), which on Windows
-            # only ticks every ~15.6 ms: wait one tick so this frame is newer.
             await asyncio.sleep(0.02)
             await ws.send(frame(18))
             assert (await until(ws, "computer.commands"))["cmds"][0]["seq"] == 18

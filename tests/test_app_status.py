@@ -7,7 +7,6 @@ now records its own grants (readiness.json) and doctor words the fixes for it.
 """
 
 import json
-import sys
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -147,7 +146,6 @@ def run_doctor(monkeypatch, capsys, tmp_path, app_status_data, perms):
     return capsys.readouterr().out
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="Compass.app is macOS only")
 def test_doctor_prints_the_app_section_and_demotes_terminal_rows(monkeypatch, capsys, tmp_path):
     out = run_doctor(
         monkeypatch, capsys, tmp_path, status(accessibility=False), [("Screen Recording", "MISSING", "capture")]
@@ -162,7 +160,6 @@ def test_doctor_prints_the_app_section_and_demotes_terminal_rows(monkeypatch, ca
     assert "Note (only for compass run in this terminal, Compass.app does not need it)" in flat
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="Compass.app is macOS only")
 def test_app_ready_but_terminal_not_points_to_the_app_not_the_cli_run(monkeypatch, capsys, tmp_path):
     """Review of 971b8853: with the app ready and the terminal lacking grants, doctor said
     "All good. Try ... compass run", which fails in that terminal and sends people back to granting it."""
@@ -172,7 +169,6 @@ def test_app_ready_but_terminal_not_points_to_the_app_not_the_cli_run(monkeypatc
     assert "compass run --text" not in out.split("All good.")[1]
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="Compass.app is macOS only")
 def test_app_and_terminal_ready_offer_both(monkeypatch, capsys, tmp_path):
     out = run_doctor(monkeypatch, capsys, tmp_path, status(), [("Screen Recording", "ok", "capture")])
     line = out.split("All good.")[1]

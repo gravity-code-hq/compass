@@ -8,6 +8,7 @@ struct PopoverView: View {
     @ObservedObject var state: AppState
     var openSettings: () -> Void = {}
     var openHistory: () -> Void = {}
+    var openNotes: () -> Void = {}
     /// The tallest the box may be on the screen it opens on
     /// (`CommandBox.maxHeight`); nil for previews and `--shot` renders.
     var maximumHeight: CGFloat?
@@ -141,6 +142,10 @@ struct PopoverView: View {
                 Text(statusText.0).font(.system(.body, weight: .medium)).foregroundStyle(P.ink2)
             }
             .accessibilityElement(children: .combine)
+            Button(action: openNotes) {
+                Image(systemName: "note.text").frame(width: 28, height: 28)
+            }
+            .accessibilityLabel("Notes").help("Notes for the running task")
             Button(action: openHistory) {
                 Image(systemName: "clock.arrow.circlepath").frame(width: 28, height: 28)
             }
@@ -193,6 +198,8 @@ struct PopoverView: View {
                     .help("Hold \(state.companion.talk.display) to talk")
                     if state.listening {
                         Text("Listening…").foregroundStyle(P.ink)
+                        // What the microphone hears, next to the word (which stays the signal).
+                        MicLevelView(meter: state.overlay.model.meter)
                     } else if let hint = actionHint {
                         Button(action: openSettings) {
                             HStack(spacing: 4) {
@@ -209,6 +216,7 @@ struct PopoverView: View {
                     }
                 } else {
                     Text("Live microphone on").font(.body).foregroundStyle(P.ink)
+                    MicLevelView(meter: state.overlay.model.meter)
                 }
                 Spacer()
                 Button { state.ask(state.draft) } label: {
@@ -347,6 +355,7 @@ struct PopoverView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Stop task")
+                        .help(state.stopHint)
                     }
                     .padding(.bottom, 8)
                     ZStack(alignment: .topLeading) {

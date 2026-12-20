@@ -109,6 +109,78 @@ public enum BrainLaunch {
         return env
     }
 
+    // MARK: - Standing instructions
+
+    /// The brain reads the user's standing instructions from this variable
+    /// (`Config.instructions` in config.py) and sends them to the planner
+    /// with every request. They never override its safety rules.
+    public static let instructionsEnv = "COMPASS_INSTRUCTIONS"
+    /// MAX_INSTRUCTIONS_CHARS in config.py, in Unicode scalars (the brain
+    /// counts Python code points). A longer value stops the brain at start,
+    /// so the app never passes one.
+    public static let maxInstructionsChars = 1_500
+
+    /// The instructions as they are passed on: no NUL (an environment value
+    /// cannot hold one), no blank space around them.
+    public static func instructionsText(_ text: String) -> String {
+        text.replacingOccurrences(of: "\0", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// How long the brain will find the instructions, as it counts.
+    public static func instructionsCount(_ text: String) -> Int { instructionsText(text).unicodeScalars.count }
+
+    /// True when Settings may save `text` (at most `maxInstructionsChars`).
+    public static func instructionsFit(_ text: String) -> Bool { instructionsCount(text) <= maxInstructionsChars }
+
+    /// "312 of 1,500 characters", under the field.
+    public static func instructionsCounter(_ text: String) -> String {
+        "\(grouped(instructionsCount(text))) of \(grouped(maxInstructionsChars)) characters"
+    }
+
+    private static func grouped(_ n: Int) -> String {
+        let digits = String(n)
+        guard digits.count > 3 else { return digits }
+        return String(digits.dropLast(3)) + "," + String(digits.suffix(3))
+    }
+
+    /// The app's environment with the standing instructions for the brain it
+    /// starts (the base `childEnvironment` builds on). The Settings field
+    /// decides: an inherited COMPASS_INSTRUCTIONS (from a shell the app was
+    /// opened in) is replaced, and removed when the field is empty, so what
+    /// Settings shows is what is sent. Text over the limit is cut to it: the
+    /// brain refuses to start with more.
+    public static func environment(base: [String: String], instructions: String) -> [String: String] {
+        var env = base
+        let text = instructionsText(instructions).prefixScalars(maxInstructionsChars)
+        if text.isEmpty { env.removeValue(forKey: instructionsEnv) } else { env[instructionsEnv] = text }
+        return env
+    }
+
+    /// Does the app start its own brain for this setup (and so pass it the
+    /// instructions): "Start the brain automatically" on and a local address.
+    public static func appStartsBrain(autoStartBrain: Bool, brainURL: String) -> Bool {
+        autoStartBrain && localEndpoint(brainURL) != nil
+    }
+
+    /// Under the field when the instructions do not reach the brain in use;
+    /// nil when the app starts its own brain.
+    public static func instructionsNotAppliedNote(autoStartBrain: Bool, brainURL: String) -> String? {
+        guard !appStartsBrain(autoStartBrain: autoStartBrain, brainURL: brainURL) else { return nil }
+        let why = autoStartBrain ? "the brain address is not on this Mac" : "\"Start the brain automatically\" is off"
+        return "Not used now: Compass passes these only to the brain it starts itself, and \(why). "
+            + "A brain you run yourself reads \(instructionsEnv) or its config file."
+    }
+
+    /// Who the instructions go to, for Settings > Privacy. `recipient`: the
+    /// planner's company as the disclosure names it; nil when the model runs
+    /// on this Mac.
+    public static func instructionsSentLine(recipient: String?) -> String {
+        guard let recipient else {
+            return "Your standing instructions stay on this Mac: the model you picked runs here."
+        }
+        return "Your standing instructions go to \(recipient), the planner model, with every request."
+    }
+
     /// The brain reads its owner token from here once at start and removes
     /// it from its environment (public #958).
     public static let ownerTokenEnv = "COMPASS_OWNER_TOKEN"

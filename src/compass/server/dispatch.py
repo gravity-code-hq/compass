@@ -36,6 +36,7 @@ def target(cmd, frame):
 
 CLIPBOARD_NOTICE = "I copied a picture to your clipboard. It replaced what you had copied before."
 
+
 def crop_png(frame, a):
     """`copy X Y W H`: that region of `frame` as a base64 PNG with its size,
     clipped to the frame, or None when nothing of it is inside."""
@@ -351,6 +352,9 @@ RECOVERY_HINTS = {
     "off_target_element": "that element is not in the app you are working in. Use the elements listed this turn.",
 }
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
+# The result given to a command the client dropped when the user touched the
+# mouse or keyboard (Session.take_over). The task waits and goes on.
+TAKEN_OVER = "user_input: the user touched the mouse or keyboard"
 FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
 
 
@@ -381,6 +385,7 @@ def client_to_session(at, frame):
 class SessionBrain(Brain):
     recording: Recording | None = None
     _recoveries = 0
+    _kept_changed = False
     stops_on_refused_line = False  # _dispatch below stops or recovers on each line
 
     def __init__(self, *args, **kwargs):
@@ -388,6 +393,30 @@ class SessionBrain(Brain):
         if isinstance(self.executor, WireSink):
             self.executor.stopping = self._stopping
             self.executor.releasing = lambda: self._releasing
+
+    def _cursor_px(self, frame):
+        """Where the pointer is in this frame, from the client's last
+        client.state: its global point against the part of the screen the
+        frame shows (the frame's `region` when it is cropped to an app, else
+        the whole display from session.create). None when either is unknown
+        or the pointer is not in the picture (another display)."""
+        s = self.executor.s
+        if s.local:
+            return super()._cursor_px(frame)
+        point = s.state.get("pointer")
+        shown = frame.meta.get("region")
+        if shown is None:
+            d = s.displays.get(frame.meta.get("display"))
+            shown = [*d.get("origin", ()), d.get("width_pt"), d.get("height_pt")] if isinstance(d, dict) else None
+        try:
+            x0, y0, w, h = (float(v) for v in shown)
+            gx, gy = float(point["x"]), float(point["y"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        if not (w > 0 and h > 0 and math.isfinite(gx + gy + x0 + y0 + w + h)):
+            return None
+        x, y = round((gx - x0) * frame.width / w), round((gy - y0) * frame.height / h)
+        return (x, y) if 0 <= x < frame.width and 0 <= y < frame.height else None
 
     def frontmost_app(self):
         """The client's last report (client.state); None in Private mode when
@@ -520,6 +549,17 @@ class SessionBrain(Brain):
             # the model gets the feedback line, nothing was acted on, the run
             # goes on. Interrupting here dropped the turn's `done` (public #938).
             return
+        if error == TAKEN_OVER:
+            # The user took over while this line ran: the client dropped it
+            # and let go of everything. The run is already waiting for them
+            # to be still (Brain.run); nothing here stops the task.
+            self._done_summary = None
+            self._refused_turn = True
+            self._held_at = None
+            self.feedback.append(
+                f"{cmd.raw} was cut short when the user touched the mouse or keyboard; it may have partly run."
+            )
+            return
         if error or timing.extra.get("verdict") == "deny":
             self._done_summary = None
             # A previous click may have succeeded. Its screen cannot verify the refused step.
@@ -546,7 +586,18 @@ class SessionBrain(Brain):
                     hit = self._hit(cmd.args[x], cmd.args[y])
                 self.recording.acknowledge(cmd, hit)
 
+    async def _resumed(self):
+        await self.executor.s.resumed(self)
+
+    def _directive(self, d):
+        if d.kind == "keep":
+            self._kept_changed = True  # the client's Notes window shows named notes: sent with the next report
+        return super()._directive(d)
+
     async def report(self, timing):
+        if getattr(self, "_kept_changed", False):
+            self._kept_changed = False
+            await self.executor.s.publish_tasks()
         cmd_id = timing.extra.get("cmd_id")
         if cmd_id is None:
             # Refused in the brain before it got a command id (a system

@@ -3,6 +3,7 @@ import Foundation
 /// Line-command grammar, mirror of `compass/commands.py`.
 ///
 ///     move X Y            click X Y [left|right|middle] [xN]     double X Y
+///     move X Y ms=N       (the pointer glides there over N ms instead of jumping)
 ///     drag X1 Y1 X2 Y2    scroll X Y DX DY                        type "text"
 ///     drag X1 Y1 X2 Y2 X3 Y3 ... [ms=N]   (press at the first point, pass
 ///                                          through each next point, let go at
@@ -34,7 +35,8 @@ public struct DragPoint: Equatable, Sendable {
 }
 
 public enum Command: Equatable, Sendable {
-    case move(x: Int, y: Int)
+    /// `ms`: how long the pointer takes to get there (nil: it jumps).
+    case move(x: Int, y: Int, ms: Int? = nil)
     case click(x: Int, y: Int, button: MouseButton, count: Int)
     case double(x: Int, y: Int)
     /// Press at x1 y1, pass through `via` in order, let go at x2 y2.
@@ -137,7 +139,7 @@ public enum Command: Equatable, Sendable {
     /// The screenshot point a pointer command acts on (first point for drag).
     public var point: (x: Int, y: Int)? {
         switch self {
-        case .move(let x, let y), .click(let x, let y, _, _), .double(let x, let y), .scroll(let x, let y, _, _):
+        case .move(let x, let y, _), .click(let x, let y, _, _), .double(let x, let y), .scroll(let x, let y, _, _):
             return (x, y)
         case .drag(let x1, let y1, _, _, _, _): return (x1, y1)
         case .inspect(let x, let y, let w, let h): return (x + w / 2, y + h / 2)
@@ -172,6 +174,8 @@ public enum CommandParser {
     /// longest a timed drag may take. commands.py holds the same two.
     public static let maxDragPoints = 40
     public static let maxDragMs = 10_000
+    /// The longest a timed move (`move X Y ms=N`) may take: the same as a drag.
+    public static let maxMoveMs = maxDragMs
     public static let maxLabelChars = 120
     static let verbAliases: [String: String] = [
         "doubleclick": "double", "double_click": "double", "dblclick": "double",
@@ -329,7 +333,18 @@ public enum CommandParser {
         case "move", "double":
             guard let xy = nums(tokens, 2) else { return firstIsNum ? bad("\(verb) needs X Y") : nil }
             if !inBounds(xy[0], xy[1]) { return bad("point \(xy[0]),\(xy[1]) outside screenshot") }
-            return ok(verb == "move" ? .move(x: xy[0], y: xy[1]) : .double(x: xy[0], y: xy[1]))
+            guard verb == "move" else { return ok(.double(x: xy[0], y: xy[1])) }
+            // `move X Y ms=N`: a last token of that form (ASCII only, as for
+            // drag) is the time the move takes. Anything else after X Y is
+            // ignored, as it always was. Same as commands.py.
+            var ms: Int?
+            if tokens.count > 2, let last = tokens.last,
+               last.range(of: #"^[mM][sS]=[0-9]{1,6}$"#, options: .regularExpression) != nil, let n = Int(last.dropFirst(3)) {
+                if !(1...maxMoveMs).contains(n) { return bad("move ms must be 1-\(maxMoveMs)") }
+                if tokens.count != 3 { return bad("move takes X Y ms=N") }
+                ms = n
+            }
+            return ok(.move(x: xy[0], y: xy[1], ms: ms))
         case "click":
             guard let xy = nums(tokens, 2) else { return firstIsNum ? bad("click needs X Y") : nil }
             if !inBounds(xy[0], xy[1]) { return bad("point \(xy[0]),\(xy[1]) outside screenshot") }

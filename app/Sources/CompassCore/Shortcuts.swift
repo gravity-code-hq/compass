@@ -62,6 +62,18 @@ public struct Shortcut: Codable, Equatable, Hashable, Sendable {
     /// shortcut where macOS holds ⌃Space for input sources), not ⌃⌥ (the
     /// VoiceOver keys), and none of macOS's own Space shortcuts.
     public static let defaultOpen = Shortcut(keyCode: 49, modifiers: [.shift, .cmd])
+    /// Stop the running task from any app: ⇧⌘. (Command-Shift-Period), next
+    /// to the Mac's own ⌘. for "cancel". Esc twice always stops too.
+    public static let defaultStop = Shortcut(keyCode: 47, modifiers: [.shift, .cmd])
+
+    /// The key a menu item can show for this shortcut ("." for ⇧⌘.), or nil
+    /// for a key that is not one printable character (Space, arrows, F-keys).
+    public var menuKey: String? {
+        guard Self.named[keyCode] == nil,
+              let k = Keys.codes.first(where: { $0.value == keyCode && $0.key.count == 1 && $0.key != "+" })?.key
+        else { return nil }
+        return k
+    }
 
     public var carbonModifiers: UInt32 { modifiers.reduce(0) { $0 | $1.carbon } }
 
@@ -176,6 +188,41 @@ public enum SystemShortcuts {
     /// Shown in Settings > Shortcuts and the popover when the chosen shortcut is one macOS holds.
     public static func note(_ s: Shortcut) -> String {
         "\(s.display) also switches the keyboard input source on this Mac. Pick another shortcut, for example \(fallbackTalk.display)."
+    }
+}
+
+/// The stop shortcut: one global shortcut that stops the running task, the
+/// same way the Stop buttons do. Esc twice is separate (the input tap),
+/// always on, and cannot be changed or removed.
+public enum StopShortcut {
+    /// Set in UserDefaults once the default was offered on this Mac, so a
+    /// user who then removes the shortcut keeps none.
+    public static let offeredKey = "stopShortcutOffered"
+
+    /// The stop shortcut to give a user who has none, once: the default
+    /// (⇧⌘.). nil leaves things as they are: the default was offered before,
+    /// the user already has a stop shortcut, or the default is their talk or
+    /// open shortcut (their own choice wins).
+    public static func firstDefault(saved: Shortcut?, offered: Bool, talk: Shortcut, open: Shortcut?) -> Shortcut? {
+        guard !offered, saved == nil else { return nil }
+        let candidate = Shortcut.defaultStop
+        guard ShortcutRules.allowed(candidate, others: [talk, open].compactMap { $0 }) else { return nil }
+        return candidate
+    }
+
+    /// Why `s` cannot be the stop shortcut, or nil: it is the talk or open
+    /// shortcut, Esc, a key with no ⌃, ⌥ or ⌘, or a shortcut macOS already uses.
+    public static func problem(_ s: Shortcut, talk: Shortcut, open: Shortcut?) -> ShortcutRules.Conflict? {
+        guard let c = ShortcutRules.conflict(s, others: [talk, open].compactMap { $0 }), c.blocking else { return nil }
+        return c
+    }
+
+    /// Stop is offered while something runs: a task of this session (running
+    /// or waiting its turn), a request still on its way to the brain, the
+    /// first look, or the agent thinking, working or waiting for an answer.
+    public static func canStop(activeTask: Bool, queuedTask: Bool, pendingRequest: Bool, firstLook: Bool,
+                               agentBusy: Bool) -> Bool {
+        activeTask || queuedTask || pendingRequest || firstLook || agentBusy
     }
 }
 

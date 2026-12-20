@@ -86,6 +86,32 @@ import Testing
         #expect(cmd("drag 1 2 3 4 5 6")?.point.map { [$0.x, $0.y] } == [1, 2])
     }
 
+    /// `move X Y ms=N`; the same lines and answers as test_commands.py.
+    @Test func moveTakesADuration() {
+        #expect(cmd("move 10 20 ms=300") == .move(x: 10, y: 20, ms: 300))
+        #expect(cmd("move 10 20 MS=1") == .move(x: 10, y: 20, ms: 1))
+        #expect(cmd("move(10, 20, ms=10000)") == .move(x: 10, y: 20, ms: 10_000))
+        #expect(cmd("hover 10 20 ms=250") == .move(x: 10, y: 20, ms: 250))
+        // Without ms= a move is what it was, and anything else after X Y is still ignored.
+        #expect(cmd("move 10 20") == .move(x: 10, y: 20, ms: nil))
+        #expect(cmd("move 10 20 slowly") == .move(x: 10, y: 20))
+        #expect(cmd("move 10 20 ms=300 slowly") == .move(x: 10, y: 20))
+        // ASCII only, as for drag: a digit of another script, or ſ for s, is "anything else".
+        for junk in ["ms=٣", "mſ=250", "ms=", "ms=1234567", "ms=-5", "ms=2.5"] {
+            #expect(cmd("move 10 20 \(junk)") == .move(x: 10, y: 20), "\(junk)")
+        }
+        #expect(rejected("move 10 20 ms=0") == "move ms must be 1-10000")
+        #expect(rejected("move 10 20 ms=10001") == "move ms must be 1-10000")
+        #expect(rejected("move 10 20 30 ms=5") == "move takes X Y ms=N")
+        #expect(rejected("move 10 20 slowly ms=5") == "move takes X Y ms=N")
+        #expect(rejected("move 10 ms=5") == "move needs X Y")
+        #expect(rejected("move 500 6 ms=5", w: 100, h: 100) == "point 500,6 outside screenshot")
+        #expect(cmd("double 10 20 ms=300") == .double(x: 10, y: 20))  // only a move takes a time
+        // Still a pointer command at its target, and never one Guide lets through.
+        #expect(cmd("move 10 20 ms=300")?.point.map { [$0.x, $0.y] } == [10, 20])
+        #expect(cmd("move 10 20 ms=300")?.isGuideSafe == false && cmd("move 10 20 ms=300")?.verb == "move")
+    }
+
     @Test func rejections() {
         #expect(rejected("click 2000 10", w: 1280, h: 800) == "point 2000,10 outside screenshot")
         #expect(rejected("click 10 20 x5") == "click count must be 1-3")

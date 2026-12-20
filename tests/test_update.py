@@ -67,7 +67,6 @@ def test_newer_release_found(gh, feed_dir, key):
         "size": len(DMG),
         "sha256": hashlib.sha256(DMG).hexdigest(),
         "team_id": "ABCDE12345",
-        "publisher": None,
     }
     assert out["notes_url"].endswith("/releases/tag/v0.3.0")
 
@@ -117,7 +116,7 @@ def test_signed_manifest_cannot_downgrade(gh, feed_dir, key):
 def test_no_build_for_platform(gh, feed_dir, key):
     priv, keys = key
     release(feed_dir, "0.3.0", priv)
-    out = update.check("0.2.0", "linux-x86_64", feed(gh, keys))
+    out = update.check("0.2.0", "darwin-x86_64", feed(gh, keys))
     assert out["status"] == "no_build"
 
 
@@ -221,8 +220,7 @@ def test_download_verifies_and_writes_only_into_folder(gh, feed_dir, key, tmp_pa
     assert Path(out["path"]) == out_dir / "Compass-macOS.dmg"
     assert Path(out["path"]).read_bytes() == DMG
     assert seen[-1] == len(DMG)
-    if sys.platform != "win32":  # POSIX modes; Windows reports 0o777 for any folder
-        assert oct(out_dir.stat().st_mode & 0o777) == "0o700"
+    assert oct(out_dir.stat().st_mode & 0o777) == "0o700"
     new = set(tmp_path.rglob("*")) - before
     assert all(p == out_dir.parent or out_dir in p.parents or p == out_dir for p in new), new
     assert sorted(p.name for p in out_dir.iterdir()) == ["Compass-macOS.dmg"]
@@ -358,8 +356,8 @@ def test_versions():
 @pytest.mark.parametrize("encoding", ["cp1252", "utf-8"])
 @pytest.mark.parametrize("as_json", [False, True])
 def test_download_reports_a_unicode_path_once(monkeypatch, encoding, as_json):
-    folder = r"D:\李\Téléchargements"
-    path = folder + r"\Compass-0.3.0-x64.msi"
+    folder = "/Users/李/Téléchargements"
+    path = folder + "/Compass-macOS.dmg"
     result = {"status": "downloaded", "version": "0.3.0", "path": path}
     download = Mock(return_value=result)
     monkeypatch.setattr(update, "download", download)
@@ -367,7 +365,7 @@ def test_download_reports_a_unicode_path_once(monkeypatch, encoding, as_json):
     stdout = io.TextIOWrapper(stream, encoding=encoding, write_through=True)
     monkeypatch.setattr(sys, "stdout", stdout)
 
-    args = ["update", "download", "--to", folder, "--platform", "windows-x64"]
+    args = ["update", "download", "--to", folder, "--platform", "macos-arm64"]
     assert main(args + (["--json"] if as_json else [])) == 0
     download.assert_called_once()
     output = stream.getvalue().decode(encoding)
@@ -378,7 +376,7 @@ def test_download_reports_a_unicode_path_once(monkeypatch, encoding, as_json):
         assert output.splitlines() == [f"Compass 0.3.0 downloaded and verified: {shown}"]
 
 
-def test_update_failure_keeps_its_exit_code_on_a_windows_pipe(monkeypatch):
+def test_update_failure_keeps_its_exit_code_on_a_narrow_pipe(monkeypatch):
     check = Mock(side_effect=UpdateError("Cannot check 模型"))
     monkeypatch.setattr(update, "check", check)
     stream = io.BytesIO()

@@ -282,7 +282,7 @@ public final class Executor {
         var planHeld = held
         let planned: [OSEvent]
         do {
-            planned = try EventPlanner.plan(cmd, mapping: mapping, held: &planHeld)
+            planned = try EventPlanner.plan(cmd, mapping: mapping, held: &planHeld, pointer: glideStart(cmd))
         } catch {
             return ExecOutcome(ok: false, error: "no_frame_mapping", via: "none")
         }
@@ -367,9 +367,25 @@ public final class Executor {
         }
     }
 
+    /// Where a timed move (`move X Y ms=N`) starts, in global points; nil for
+    /// every other command. Drive moves the real pointer, so it starts where
+    /// that is (Dry-run plans the same). Background never touches the real
+    /// pointer: it starts at the last point it posted to the app, and jumps
+    /// when it has posted none.
+    func glideStart(_ cmd: Command) -> (x: Double, y: Double)? {
+        guard case .move(_, _, .some) = cmd else { return nil }
+        switch mode {
+        case .drive, .dryRun: return pointerLocation()
+        case .background: return lastPoint.map { (Double($0.x), Double($0.y)) }
+        case .guide: return nil
+        }
+    }
+
     /// A stop while a batch of events is being posted (any thread). The
-    /// batch checks before each of its pauses, so a timed drag ends between
-    /// two steps and lets go, instead of making Esc twice wait up to 10 s.
+    /// batch checks before and after each of its pauses, so a timed drag or
+    /// move ends between two steps and lets go, instead of making Esc twice
+    /// wait up to 10 s, and a click stopped while the pointer rests on its
+    /// target never presses.
     public func interrupt() { interruptLock.withLock { interruptCount += 1 } }
     private var interrupts: Int { interruptLock.withLock { interruptCount } }
     private let interruptLock = NSLock()
@@ -397,6 +413,8 @@ public final class Executor {
                     throw RefusedKeys(message: Self.modifiedTypeRefused)
                 }
                 try poster.post(e, to: Self.isKey(e) ? keysTo ?? target : target)
+                // Stopped during the pause: nothing planned after it is posted.
+                if e.kind == .sleep, interrupts != stops { throw Interrupted() }
                 if e.kind != .sleep { postedCount += 1 }
                 let at = e.x.flatMap { x in e.y.map { CGPoint(x: x, y: $0) } }
                 // Track only events actually posted, including partial chords and drags.
@@ -898,10 +916,15 @@ public final class Executor {
 
     // MARK: element commands (press #N, type #N "...", focus #N)
 
+    /// Scrolls an element that is out of view into view (ScrollIntoView);
+    /// true when it did, so the element is read again. Replaceable in tests.
+    var revealElement: (AXNode) -> Bool = { ScrollIntoView.reveal(ScrollIntoView.Target($0)) }
+
     /// Act on an element of an `ax.elements` table. Refuses an element that
     /// is not in the target app (`off_target_element`) and one whose role,
     /// name or frame changed since the table was sent (`stale_target`).
-    /// Dry-run only re-reads it. Otherwise the AX action comes first; when the
+    /// Dry-run only re-reads it. An element scrolled out of view is scrolled
+    /// into view first, when it supports that. Then the AX action comes first; when the
     /// element has none, the command falls back to a click or typed keys at
     /// the element (the same path, and checks, as pixel commands).
     /// `axOnly` (the brain's fast safety path): never fall back to a click or
@@ -920,10 +943,10 @@ public final class Executor {
         if mode == .guide && !cmd.isGuideSafe { return fail(Self.guideRefusal) }
         guard let name = targetApp, let pid = Apps.find(name)?.processIdentifier else { return fail("no_target_app") }
         guard expected.pid == pid, node.pid == pid else { return fail("off_target_element") }
-        let now = ElementReader.snapshot(node)
-        if let why = ElementCheck.changed(expected, now) { return fail("stale_target", why) }
-        guard let now else { return fail("stale_target", "element gone") }
-        let center = now.center.map { CGPoint(x: $0.x, y: $0.y) }
+        let read = ElementReader.snapshot(node)
+        if let why = ElementCheck.changed(expected, read) { return fail("stale_target", why) }
+        guard let now = read else { return fail("stale_target", "element gone") }
+        var center = now.center.map { CGPoint(x: $0.x, y: $0.y) }
         if cmd.isShow {
             // Re-read and checked like any element line; then only shown.
             var out = ExecOutcome(ok: true, via: "overlay", postedAt: clock.now(), observed: node.summary, cursor: center)
@@ -939,6 +962,26 @@ public final class Executor {
             return fail("target_changed")
         }
         lastPID = pid
+        // Scrolled out of sight (or outside its window): ask the app to bring
+        // it into view, then act on the element where it is now. It must
+        // still be the element the table listed; only its frame may differ.
+        var scrolled = false
+        if revealElement(node) {
+            guard let after = ElementReader.snapshot(node) else { return fail("stale_target", "element gone") }
+            var moved = expected
+            moved.frame = after.frame
+            if let why = ElementCheck.changed(moved, after) { return fail("stale_target", why) }
+            if case .focusElement = cmd {} else if !after.enabled { return fail("element_disabled") }
+            center = after.center.map { CGPoint(x: $0.x, y: $0.y) }
+            scrolled = true
+        }
+        /// The brain learns the view moved: the other elements it was shown did too.
+        func done(_ out: ExecOutcome) -> ExecOutcome {
+            guard scrolled else { return out }
+            var o = out
+            o.observed["scrolled"] = "true"
+            return o
+        }
         let app = AXNode.application(pid: pid)
         let t = clock.now()
 
@@ -962,25 +1005,25 @@ public final class Executor {
         switch cmd {
         case .pressElement:
             if node.isText {
-                if focus() { return ExecOutcome(ok: true, via: "ax-focus", postedAt: t, observed: node.summary, cursor: center) }
+                if focus() { return done(ExecOutcome(ok: true, via: "ax-focus", postedAt: t, observed: node.summary, cursor: center)) }
             } else if node.actions.contains(kAXPressAction), node.perform(kAXPressAction) {
-                return ExecOutcome(ok: true, via: "ax-press", postedAt: t, observed: node.summary, cursor: center)
+                return done(ExecOutcome(ok: true, via: "ax-press", postedAt: t, observed: node.summary, cursor: center))
             }
-            return atCenter(.click(x: 0, y: 0, button: .left, count: 1))
+            return done(atCenter(.click(x: 0, y: 0, button: .left, count: 1)))
         case .focusElement:
-            if focus() { return ExecOutcome(ok: true, via: "ax-focus", postedAt: t, observed: node.summary, cursor: center) }
-            return atCenter(.click(x: 0, y: 0, button: .left, count: 1))
+            if focus() { return done(ExecOutcome(ok: true, via: "ax-focus", postedAt: t, observed: node.summary, cursor: center)) }
+            return done(atCenter(.click(x: 0, y: 0, button: .left, count: 1)))
         case .typeElement(_, let text):
             if let selection {
                 var out = replaceSelection(selection, text: text, pid: pid, requested: node, planned: [])
                 if out.ok { out.cursor = center }
-                return out
+                return done(out)
             }
             var out = typeIntoElement(text, pid: pid, mapping: mapping, focus: focus, axOnly: axOnly,
                                       axInsert: { self.axType(text, app: app, planned: []) },
                                       clickCenter: { atCenter(.click(x: 0, y: 0, button: .left, count: 1)) })
             if out.ok { out.cursor = center }
-            return out
+            return done(out)
         default:
             return fail("bad_command: not an element command")
         }

@@ -98,8 +98,25 @@ def drag_steps(path: list[tuple[float, float]], ms: int | None) -> tuple[list[in
     return steps, max(1, ms // sum(steps))
 
 
-def plan_events(cmd: Command, mapping: Mapping | None, held: HeldState) -> list[OSEvent]:
-    """Translate one command. Mutates `held` for hold/release."""
+def glide_steps(start: tuple[float, float], end: tuple[float, float], ms: int) -> tuple[list[tuple[float, float]], int]:
+    """A timed move (`move X Y ms=N`): (the points the pointer passes, the
+    pause before each in ms). The same steps as one leg of a timed drag, so
+    the same DRAG_STEP_MS and MAX_DRAG_STEPS; the last point is `end` itself.
+    The clients plan the same points (EventPlan.swift `glideSteps`)."""
+    (n,), pause = drag_steps([start, end], ms)
+    (ax, ay), (bx, by) = start, end
+    # (b - a) * i / n, in that order, so every planner computes the same doubles.
+    points = [(ax + (bx - ax) * i / n, ay + (by - ay) * i / n) for i in range(1, n)]
+    return [*points, end], pause
+
+
+def plan_events(
+    cmd: Command, mapping: Mapping | None, held: HeldState, pointer: tuple[float, float] | None = None
+) -> list[OSEvent]:
+    """Translate one command. Mutates `held` for hold/release.
+
+    `pointer`: where the pointer is now (global points), when the caller
+    knows. Only a timed move starts from it; without it that move jumps."""
     a = cmd.args
     f = held.flags
     v = cmd.verb
@@ -108,9 +125,17 @@ def plan_events(cmd: Command, mapping: Mapping | None, held: HeldState) -> list[
 
     if v == "move":
         x, y = mapping.to_global(a["x"], a["y"])
-        if held.button:  # moving with a held button is a drag
-            return [OSEvent("mouse_drag", x, y, button=held.button, flags=f)]
-        return [OSEvent("mouse_move", x, y, flags=f)]
+        # Moving with a held button is a drag.
+        kind, button = ("mouse_drag", held.button) if held.button else ("mouse_move", "left")
+        if a.get("ms") is None or pointer is None:
+            return [OSEvent(kind, x, y, button=button, flags=f)]
+        # `move X Y ms=N`: wait, step, wait, step... and arrive after N ms.
+        points, pause = glide_steps(pointer, (x, y), a["ms"])
+        evs = []
+        for px, py in points:
+            evs.append(OSEvent("sleep", ms=pause))
+            evs.append(OSEvent(kind, px, py, button=button, flags=f))
+        return evs
 
     if v in {"click", "double"}:
         x, y = mapping.to_global(a["x"], a["y"])

@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from compass.act.events import HeldState, drag_steps, plan_events, release_all
+from compass.act.events import HeldState, drag_steps, glide_steps, plan_events, release_all
 from compass.act.executor import Executor
 from compass.act.interrupt import ESC_KEYCODE, UserInputMonitor
 from compass.act.keys import KEY_CODES, MODIFIER_FLAGS, parse_combo
@@ -230,6 +230,61 @@ def test_a_drag_goes_through_its_waypoints_and_takes_the_time_it_is_given():
     assert drag_steps([(0, 0), (99, 0)], 5) == ([1], 5)  # too short for a second step
     assert drag_steps([(0, 0), (99, 0)], 10_000) == ([600], 16)  # never more than 600 steps
     assert drag_steps([(0, 0), (1, 0), (1000, 0)], 24) == ([1, 2], 8)  # every leg gets a step
+
+
+def test_a_timed_move_glides_from_where_the_pointer_is():
+    """`move X Y ms=N`. The app plans the same steps (EventPlan.swift, with
+    the same lines in MappingAndPlanTests): without ms=, or without knowing
+    where the pointer is, a move is one jump."""
+    square = Mapping(shot_w=100, shot_h=100, origin_x=0, origin_y=0, width_pt=100, height_pt=100)
+
+    def glide(line, pointer, held=None):
+        return plan_events(parse_line(line), square, held or HeldState(), pointer=pointer)
+
+    assert [e.describe() for e in glide("move 60 80", (10.0, 20.0))] == ["mouse_move(60.5,80.5)"]
+    assert [e.describe() for e in glide("move 60 80 ms=60", None)] == ["mouse_move(60.5,80.5)"]
+    # 60 ms in 12 ms steps: wait, step, wait, step... and arrive at the target itself.
+    evs = glide("move 60 80 ms=60", (10.0, 20.0))
+    assert [e.describe() for e in evs] == [
+        "sleep(12ms)",
+        "mouse_move(20.1,32.1)",
+        "sleep(12ms)",
+        "mouse_move(30.2,44.2)",
+        "sleep(12ms)",
+        "mouse_move(40.3,56.3)",
+        "sleep(12ms)",
+        "mouse_move(50.4,68.4)",
+        "sleep(12ms)",
+        "mouse_move(60.5,80.5)",
+    ]
+    assert (evs[-1].x, evs[-1].y) == (60.5, 80.5)
+    assert glide_steps((0, 0), (99, 0), 5) == ([(99, 0)], 5)  # too short for a second step
+    assert glide_steps((5, 5), (5, 5), 100) == ([(5, 5)], 100)  # no distance: it only waits
+    points, pause = glide_steps((0, 0), (99, 0), 10_000)
+    assert len(points) == 600 and pause == 16 and points[-1] == (99, 0)  # never more than 600 steps
+    # With a button held the steps are drags, and held modifiers ride along.
+    held = HeldState(keys=["shift"], button="right")
+    stroke = [e for e in glide("move 60 80 ms=24", (10.0, 20.0), held) if e.kind != "sleep"]
+    assert [(e.kind, e.button, e.flags) for e in stroke] == [("mouse_drag", "right", MODIFIER_FLAGS["shift"])] * 2
+
+
+def test_the_executor_glides_from_its_last_pointer_event():
+    async def run():
+        backend = DryRunBackend()
+        ex = Executor(backend, SessionClock())
+        frame = Frame(b"", 100, 100, 0.0, display=DisplayGeometry(1, 0, 0, 100, 100))
+        first = await ex.execute(parse_line("move 10 20 ms=24"), frame)
+        assert [e.describe() for e in first.events] == ["mouse_move(10.5,20.5)"]  # nothing posted yet: a jump
+        r = await ex.execute(parse_line("move 30 40 ms=24"), frame)
+        assert [e.describe() for e in r.events] == [
+            "sleep(12ms)",
+            "mouse_move(20.5,30.5)",
+            "sleep(12ms)",
+            "mouse_move(30.5,40.5)",
+        ]
+        assert ex.pointer == (30.5, 40.5)
+
+    asyncio.run(run())
 
 
 def test_parse_combo_aliases():

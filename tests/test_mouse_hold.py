@@ -1,6 +1,5 @@
 import asyncio
 
-import pytest
 
 from compass.act.events import HeldState, plan_events, release_all
 from compass.act.mapping import Mapping

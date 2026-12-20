@@ -262,3 +262,78 @@ public struct MicrophoneAudioWatch: Equatable, Sendable {
         return true
     }
 }
+
+/// The two short sounds around push to talk: one when listening starts, one
+/// when it stops. Synthesized here (a short sine glide), so no sound file
+/// ships with the app.
+public enum ListeningCue: String, CaseIterable, Sendable {
+    case start, stop
+
+    /// The cue to play for `event`, or nil. `soundsOn`: Settings > Voice.
+    /// `quiet`: a session that must stay silent (`--self-test`).
+    public static func cue(_ event: ListeningCue, soundsOn: Bool, quiet: Bool) -> ListeningCue? {
+        soundsOn && !quiet ? event : nil
+    }
+
+    /// How long each cue sounds.
+    public static let duration: TimeInterval = 0.07
+    /// The microphone opens this long after the start cue begins: after its
+    /// last sample, with a margin for the output device, so the cue is never
+    /// in the recording sent for transcription. The stop cue plays after the
+    /// microphone has closed.
+    public static let microphoneLead: TimeInterval = duration + 0.06
+
+    /// The glide in Hz: up when listening starts, down when it stops.
+    public var glide: (from: Double, to: Double) { self == .start ? (660, 990) : (990, 660) }
+
+    /// The cue as a mono 16-bit WAV file in memory. Quiet (a quarter of full
+    /// scale) with a 10 ms fade at both ends, so it never clicks.
+    public func wav(sampleRate: Int = 44_100) -> Data {
+        let count = Int(Double(sampleRate) * Self.duration)
+        let fade = max(1, Int(Double(sampleRate) * 0.010))
+        var samples: [Int16] = []
+        samples.reserveCapacity(count)
+        var phase = 0.0
+        for i in 0..<count {
+            let k = Double(i) / Double(max(1, count - 1))
+            phase += 2 * .pi * (glide.from + (glide.to - glide.from) * k) / Double(sampleRate)
+            let envelope = min(1, Double(min(i, count - 1 - i)) / Double(fade))
+            samples.append(Int16((sin(phase) * envelope * 0.25 * 32767).rounded()))
+        }
+        func le<T: FixedWidthInteger>(_ v: T) -> Data { withUnsafeBytes(of: v.littleEndian) { Data($0) } }
+        let body = PCMChunker.littleEndian(samples)
+        var d = Data("RIFF".utf8)
+        d += le(UInt32(36 + body.count))
+        d += Data("WAVEfmt ".utf8)
+        d += le(UInt32(16)) + le(UInt16(1)) + le(UInt16(1))  // PCM, mono
+        d += le(UInt32(sampleRate)) + le(UInt32(sampleRate * 2)) + le(UInt16(2)) + le(UInt16(16))
+        d += Data("data".utf8) + le(UInt32(body.count))
+        return d + body
+    }
+}
+
+/// Plays a listening cue. The app installs `ListeningCuePlayer`; tests, the
+/// self-test and screenshots install nothing, so nothing plays there.
+public protocol ListeningCuePlaying: AnyObject {
+    func play(_ cue: ListeningCue)
+}
+
+/// The real player: both cues are synthesized and prepared once, so playing
+/// one starts without a delay. Output only: it never opens the microphone.
+public final class ListeningCuePlayer: ListeningCuePlaying {
+    private var players: [ListeningCue: AVAudioPlayer] = [:]
+
+    public init() {
+        for cue in ListeningCue.allCases {
+            guard let p = try? AVAudioPlayer(data: cue.wav(), fileTypeHint: AVFileType.wav.rawValue) else { continue }
+            p.prepareToPlay()
+            players[cue] = p
+        }
+    }
+
+    public func play(_ cue: ListeningCue) {
+        guard let p = players[cue] else { return }
+        p.currentTime = 0
+        p.play()
+    }
+}

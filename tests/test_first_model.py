@@ -128,8 +128,8 @@ def no_keys(monkeypatch):
 
 
 def test_a_brain_started_without_a_provider_never_picks_a_company(no_keys, empty_config, monkeypatch, capsys):
-    """The Windows client starts `serve` with no --provider and has no consent
-    step yet: an OpenAI key, a ChatGPT sign-in or a pulled Ollama model must
+    """A client may start `serve` with no --provider and no consent step:
+    an OpenAI key, a ChatGPT sign-in or a pulled Ollama model must
     not move the brain to that company. It stays on the default and says the
     default's key is missing."""
     from compass import accounts, server

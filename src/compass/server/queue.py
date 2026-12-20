@@ -1,4 +1,5 @@
-"""The request queue: what the user asks while a task runs waits its turn.
+"""The request queue: what the user asks while a task runs waits its turn,
+unless it corrects the running task (`steers`): that one changes its course.
 
 Pure helpers for the session: a short name for a waiting request, and the few
 spoken or typed phrases that manage the queue without a model.
@@ -46,6 +47,26 @@ _CLEAR = re.compile(
 )
 _DISMISS = re.compile(rf"{_DROP} (?P<ref>.+)")
 _PROMOTE = re.compile(rf"{_RUN} (?P<ref>.+?) (?P<when>now|next|first)")
+
+# A request that opens with one of these is about the task that is running,
+# not a new one: "actually use the blue one", "no, the second tab", "wait,
+# not that file", "make it bold instead". It goes to the running task. Any
+# other request waits its turn as before. English only, like the phrases
+# above: in another language a correction waits, or the user stops the task.
+_STEER = re.compile(
+    r"(?:actually|no|nope|wait|hold on|instead|rather|sorry|oops|wrong|i meant?|i said|"
+    r"not (?:that|this|the|there|here)|(?:make|change|do|try|use|put|move|keep|leave|call|name) (?:it|that|this|them)|"
+    r"(?:the )?other one|go back|undo (?:that|it|this)|try again|scroll (?:up|down|back)? ?(?:more|further|again))\b"
+)
+_STEER_END = re.compile(r".*\b(?:instead|not that|i meant?)")
+
+
+def steers(text: str) -> bool:
+    """Is `text`, said while a task runs, a correction for that task?"""
+    said = " ".join(words(text))
+    if said.startswith("please "):
+        said = said[len("please ") :]
+    return bool(said) and bool(_STEER.match(said) or _STEER_END.fullmatch(said))
 
 
 class NoMatch(ValueError):

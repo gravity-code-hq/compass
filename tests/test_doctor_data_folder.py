@@ -11,7 +11,6 @@ import json
 import os
 import stat
 
-import pytest
 
 from compass import datadir
 from compass.app_notes import AppNotes
@@ -65,7 +64,6 @@ def test_a_catalog_file_that_is_not_json_is_named(tmp_path):
     assert "vercel.json" in text and "fetched again" in text
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX mode bits")
 def test_a_folder_other_users_can_read_is_reported_as_shared(tmp_path):
     shared = tmp_path / "data"
     shared.mkdir(mode=0o755)
@@ -74,9 +72,6 @@ def test_a_folder_other_users_can_read_is_reported_as_shared(tmp_path):
     assert "shared" in text and "other users can read it" in text
 
 
-# On Windows chmod only sets a folder's read-only attribute, which Windows
-# ignores for folders: files can still be created there, so "writable" is right.
-@pytest.mark.skipif(os.name == "nt", reason="POSIX mode bits")
 def test_a_folder_that_cannot_be_written_is_reported(tmp_path):
     locked = tmp_path / "data"
     locked.mkdir()
@@ -90,7 +85,7 @@ def test_a_folder_that_cannot_be_written_is_reported(tmp_path):
 
 def test_a_folder_where_no_file_can_be_created_is_reported(tmp_path, monkeypatch):
     # The check creates a file, so it holds wherever the refusal comes from:
-    # access rules on Windows, a read-only or full disk anywhere.
+    # access rules, a read-only or full disk.
     def refuse(*args, **kwargs):
         raise PermissionError(13, "Access is denied")
 

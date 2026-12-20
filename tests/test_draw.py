@@ -1,9 +1,9 @@
 """Drawing on screen: the draw grammar, its limits, the capability gate, soft
 failures, draw.event feedback and the answer card (docs/draw.md).
 
-No model calls, no OS input: the server runs on a unix socket (loopback TCP on
-Windows, ws_test_server.py), the planner is the scripted fake provider and the
-test plays a Mac client: only the Mac client draws so far.
+No model calls, no OS input: the server runs on a unix socket
+(ws_test_server.py), the planner is the scripted fake provider and the test
+plays the Mac client.
 """
 
 import asyncio
@@ -297,7 +297,6 @@ async def client(mode="guide", capabilities=("ax.query", "ax.elements", "draw", 
     hub = Hub(Config(provider="fake", decider="fake", stt="fake:search"))
     with socket_dir() as tmp:
         async with ws_connection(hub.websocket, tmp + "/ws") as ws:
-            # A Mac client: drawing is not in the Windows and Linux clients yet.
             create = dict(
                 mode=mode,
                 modes=["dry-run", "background", mode],

@@ -421,7 +421,7 @@ import Testing
 
         let hit = ex.execute(.click(x: 150, y: 150, button: .left, count: 1), mapping: m)
         #expect(hit.ok && hit.via == "hid-events")
-        #expect(poster.log.map(\.0.kind) == [.mouseMove, .mouseDown, .mouseUp])
+        #expect(poster.log.map(\.0.kind) == [.mouseMove, .sleep, .mouseDown, .mouseUp])
         // Typing has no point: no window check, only that the target is in front.
         ex.boundTarget = { ProcessIdentity(pid: 42, startSec: 1, startUsec: 0) }
         ex.targetAlive = { _ in true }
@@ -597,11 +597,11 @@ import Testing
         let out = ex.execute(.click(x: 640, y: 415, button: .left, count: 1), mapping: m)
         #expect(out.ok)
         #expect(out.via == "dry-run")
-        #expect(out.planned.map(\.kind) == [.mouseMove, .mouseDown, .mouseUp])
+        #expect(out.planned.map(\.kind) == [.mouseMove, .sleep, .mouseDown, .mouseUp])  // move, hover, press
         #expect(ex.postedCount == 0)
         #expect(out.cursor != nil)
         // the recorder saw the plan, nothing went to the OS
-        #expect(rec.log.count == 3)
+        #expect(rec.log.count == 4)
     }
 
     @Test func dryRunTracksAndReleasesHeldInput() {
@@ -658,6 +658,95 @@ import Testing
         #expect(ex.held.isEmpty && ex.pressedAt == nil)
         // The next command runs as usual: an old stop does not end it.
         #expect(ex.execute(.drag(x1: 10, y1: 10, x2: 20, y2: 10), mapping: m).ok)
+    }
+
+    /// Posts nothing; runs `during` while the executor pauses (a `.sleep`).
+    final class PausingPoster: EventPoster {
+        var log: [OSEvent] = []
+        var during: ((Int) -> Void)?  // the count of pauses so far
+        func post(_ e: OSEvent, to target: PostTarget) throws {
+            log.append(e)
+            if e.kind == .sleep { during?(log.filter { $0.kind == .sleep }.count) }
+        }
+    }
+
+    /// A click rests on its target before it presses. A stop in that pause
+    /// (Esc twice, a takeover) means the press never happens.
+    @Test func aStopWhileAClickHoversNeverPresses() {
+        let m = Mapping(shotW: 100, shotH: 100, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 100, heightPt: 100, scale: 1))
+        let poster = PausingPoster()
+        let ex = Executor(mode: .drive, poster: poster)
+        let click = ex.execute(.click(x: 10, y: 20, button: .left, count: 1), mapping: m)
+        #expect(click.ok && click.via == "hid-events")
+        #expect(poster.log.map(\.describe) == ["mouse_move(10.5,20.5)", "sleep(\(EventPlanner.hoverDwellMs)ms)",
+                                               "mouse_down(10.5,20.5) left", "mouse_up(10.5,20.5) left"])
+        #expect(ex.postedCount == 3 && ex.held.isEmpty)
+
+        poster.log.removeAll()
+        poster.during = { _ in ex.interrupt() }  // the stop arrives while the pointer rests
+        let stopped = ex.execute(.double(x: 10, y: 20), mapping: m)
+        #expect(!stopped.ok && stopped.error == "interrupted")
+        #expect(poster.log.map(\.kind) == [.mouseMove, .sleep])  // hovered, never pressed
+        #expect(ex.held.isEmpty && ex.pressedAt == nil)
+    }
+
+    /// `move X Y ms=N` in Drive starts at the real pointer and stops between
+    /// two steps; with a button held it is a stroke, let go where it began.
+    @Test func aTimedMoveGlidesFromThePointerAndStopsBetweenSteps() throws {
+        let m = Mapping(shotW: 100, shotH: 100, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 100, heightPt: 100, scale: 1))
+        let glide = try #require(CommandParser.parse("move 60 80 ms=60", width: 100, height: 100)?.command)
+        let poster = PausingPoster()
+        let ex = Executor(mode: .drive, poster: poster)
+        ex.pointerLocation = { (10, 20) }
+        let out = ex.execute(glide, mapping: m)
+        #expect(out.ok && out.via == "hid-events")
+        #expect(poster.log.map(\.describe) == [
+            "sleep(12ms)", "mouse_move(20.1,32.1)", "sleep(12ms)", "mouse_move(30.2,44.2)", "sleep(12ms)", "mouse_move(40.3,56.3)",
+            "sleep(12ms)", "mouse_move(50.4,68.4)", "sleep(12ms)", "mouse_move(60.5,80.5)",
+        ])
+        // A plain move never asks where the pointer is: it jumps, as before.
+        ex.pointerLocation = { Issue.record("a plain move read the pointer"); return (0, 0) }
+        poster.log.removeAll()
+        #expect(ex.execute(.move(x: 10, y: 20), mapping: m).ok && poster.log.map(\.describe) == ["mouse_move(10.5,20.5)"])
+        #expect(ex.glideStart(.move(x: 10, y: 20)) == nil && ex.glideStart(.click(x: 1, y: 1, button: .left, count: 1)) == nil)
+
+        // Held button: the glide is a stroke. A stop mid-way lets go where the button went down.
+        ex.pointerLocation = { (10.5, 20.5) }
+        #expect(ex.execute(.holdMouse(button: .left), mapping: m).ok)
+        poster.log.removeAll()
+        poster.during = { n in if n == 3 { ex.interrupt() } }
+        let stopped = ex.execute(glide, mapping: m)
+        #expect(!stopped.ok && stopped.error == "interrupted")
+        #expect(poster.log.filter { $0.kind == .mouseMove }.isEmpty)
+        let drags = poster.log.filter { $0.kind == .mouseDrag }
+        #expect(drags.count == 3)  // two steps, then back to where the button went down
+        #expect(poster.log.last?.kind == .mouseUp && poster.log.last?.x == 10.5 && poster.log.last?.y == 20.5)
+        #expect(ex.held.isEmpty && ex.pressedAt == nil)
+    }
+
+    /// Where a timed move starts, by mode: the real pointer in Drive and
+    /// Dry-run; in Background the last point posted to the app (the real
+    /// pointer is the user's), so none before anything was posted.
+    @Test func aTimedMoveStartsWhereTheModeSaysThePointerIs() throws {
+        let glide = try #require(CommandParser.parse("move 60 80 ms=60")?.command)
+        for mode in [InputMode.drive, .dryRun] {
+            let ex = Executor(mode: mode, poster: RecordingPoster())
+            ex.pointerLocation = { (10, 20) }
+            let start = ex.glideStart(glide)
+            #expect(start?.x == 10 && start?.y == 20, "\(mode)")
+        }
+        for mode in [InputMode.background, .guide] {
+            let ex = Executor(mode: mode, poster: RecordingPoster())
+            ex.pointerLocation = { Issue.record("\(mode) read the real pointer"); return (0, 0) }
+            #expect(ex.glideStart(glide) == nil, "\(mode)")
+        }
+        // Dry-run plans the glide and posts nothing to the OS.
+        let rec = RecordingPoster()
+        let dry = Executor(mode: .dryRun, poster: rec)
+        dry.pointerLocation = { (10, 20) }
+        let m = Mapping(shotW: 100, shotH: 100, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 100, heightPt: 100, scale: 1))
+        let out = dry.execute(glide, mapping: m)
+        #expect(out.ok && out.via == "dry-run" && out.planned.count == 10 && dry.postedCount == 0)
     }
 
     @Test func aReleaseLineStillLetsGoWhereThePointerIs() {

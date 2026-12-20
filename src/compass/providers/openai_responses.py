@@ -7,7 +7,8 @@ from dataclasses import asdict
 
 import httpx
 
-from ._http import Pooled, _safe_error_text, chosen_temperature, client, drain
+from . import _http
+from ._http import Pooled, _safe_error_text, chosen_temperature, drain
 from .base import Frame, Message, ProviderError, StreamTiming, parse_retry_after
 
 
@@ -64,8 +65,10 @@ class OpenAIResponses(Pooled):
         if not key:
             raise ProviderError("no OpenAI API key (set OPENAI_API_KEY)")
         # Pooled per base URL: every planning turn reuses one warm TLS
-        # connection instead of a fresh handshake per request.
-        async with client(self.base_url).stream(
+        # connection instead of a fresh handshake per request. Looked up on
+        # the module each time: a name imported here would keep whatever
+        # `_http.client` was when this module was first imported.
+        async with _http.client(self.base_url).stream(
             "POST",
             f"{self.base_url}/responses",
             headers={"Authorization": f"Bearer {key}"},

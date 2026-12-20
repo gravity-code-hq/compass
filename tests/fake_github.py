@@ -26,11 +26,7 @@ from urllib.parse import urlsplit
 from compass.update import FEED_REPO as REPO  # the one place the feed repo is named
 
 MANIFEST = "compass-update.json"
-NAMES = {
-    "macos-arm64": "Compass-macOS.dmg",
-    "windows-x64": "Compass-windows-x64.msi",
-    "linux-x86_64": "Compass-linux-x86_64.AppImage",
-}
+NAMES = {"macos-arm64": "Compass-macOS.dmg"}
 
 
 # ------------------------------------------------------------------ signing
@@ -65,10 +61,7 @@ def manifest_for(version: str, files: dict[str, bytes], team_id: str | None = No
     assets = {}
     for plat, data in files.items():
         a = {"name": NAMES[plat], "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
-        if plat == "macos-arm64":
-            a["team_id"] = team_id
-        if plat == "windows-x64":
-            a["publisher"] = None
+        a["team_id"] = team_id
         assets[plat] = a
     return {
         "schema": 1,

@@ -133,6 +133,7 @@ flowchart LR
 - **Speak your language.** `--stt-language es` (or fr, de, pt-BR, ar, hi, zh, ja, ko, ru ...) goes to speech-to-text and tells the planner how to read you; commands stay English.
 - **Instant commands, no model.** "Scroll down", "next tab", "zoom in", "press cmd+t", "click", "type hello", "open Safari", and "again" or "a little more" after a scroll run in about a millisecond with no model call and no key, through the same safety gate and mode as everything else. Anything else goes to the model. See [Command grammar](#command-grammar).
 - **A queue for your requests.** Ask for the next thing while a task runs: it waits its turn and starts when the task is done. Up to 8 wait. "Clear the queue", "skip the next queued task" or "do the queued export now" manage it by voice (English); the task list does the same. Esc twice dismisses them all.
+- **Change course mid-task.** A request that corrects the running task goes to that task instead of waiting behind it: "actually use the blue one", "no, the second tab", "wait, not that file", "make it bold instead" (English). The line it was writing is dropped and its next turn plans with what you said.
 - **"Fix this" knows what this is.** A request carries the text you have selected in the app you are using, so the model does not have to guess.
 - **Long tasks keep going.** A run that reaches its turn limit while each turn still acts and changes the screen goes on, up to 30 turns and 10 minutes. One that stalls or repeats itself stops where it always did.
 - **Commands run as they stream.** The planner writes one command per line (`click`, `type`, `press`, `drag`, `scroll`, ...) and each line runs the moment it is complete.
@@ -270,12 +271,12 @@ If screen capture cannot start, the overlay says why. Check Screen Recording for
 
 | Mode | What it does | Your pointer | When you touch the mouse or keyboard |
 |---|---|---|---|
-| Dry-run | Plans the input and moves the status pill to the target. Posts nothing. | untouched | the current command stops |
+| Dry-run | Plans the input and moves the status pill to the target. Posts nothing. | untouched | the task pauses, then goes on when you are still |
 | Background (app default) | Acts in the app it is working on through Accessibility (press, focus, insert text), else sends input to that app only. Another app can stay in front. | never moves | nothing: keep working in other apps |
-| Drive | Uses the real mouse and keyboard, like a person. Needs "Allow pointer control" in Settings. | moves | you take over: the command stops and held keys and buttons are released |
+| Drive | Uses the real mouse and keyboard, like a person. Needs "Allow pointer control" in Settings. | moves | the task pauses: the command stops, held keys and buttons are released, and it goes on once you have been still for 1.5 s |
 | Guide | Answers "how do I...?" out loud, then marks the right spot with a label and can circle, highlight or draw an arrow. Never clicks or types: the app refuses every acting command in this mode. | never moves | nothing: you are meant to follow along |
 
-In Drive and Dry-run, moving the mouse or typing can interrupt a request while the model is still planning. Use the confirmation prompt normally when Compass asks for approval.
+In Drive and Dry-run, moving the mouse or typing pauses the task, also while the model is still planning. Once you have been still for 1.5 seconds it looks at the screen again and goes on from what it sees. Keep at it for 20 seconds and the task stops: you have taken over. Use the confirmation prompt normally when Compass asks for approval.
 
 In every mode, **Esc twice** within one second stops everything. Actions that need your confirmation show a countdown pill with Cancel and Now:
 
@@ -408,6 +409,7 @@ Details for other products as of December 2026.
 move X Y            click X Y [left|right|middle] [xN]     double X Y
 drag X1 Y1 X2 Y2    scroll X Y DX DY                        type "text"
 drag X1 Y1 X2 Y2 X3 Y3 ... [ms=N]   (press at the first point, pass through each next point, let go at the last; ms=N: the whole drag takes N ms)
+move X Y ms=N       (the pointer glides there over N ms instead of jumping, 1 to 10000)
 press KEY[+KEY]     hold KEY | release KEY                  wait MS
 hold mouse [left|right|middle] | release mouse
 inspect X Y W H     say "short spoken reply"                done "summary"
@@ -420,14 +422,17 @@ point X Y ["label"] | point #N ["label"]                     (Guide mode: show, 
 circle X Y R        arrow X1 Y1 X2 Y2   highlight X Y W H    clear   (ink on the overlay)
 ```
 
-The planner can also write four lines that the brain handles itself. No client sees them as written:
+The planner can also write these lines, which the brain handles itself. No client sees them as written:
 
 ```
 confirm "why"       (you are asked before its next acting line runs)
 keep NAME "text"    (a named note it sees in full every turn; the same NAME replaces it)
 recall "text"       (search its earlier tasks and notes; the app allows it only while Memory is on)
 shortcut NAME       (a macOS system shortcut by name, such as mission_control or show_desktop;
-                     sent as press KEYS with the keys macOS assigns by default; not in Background mode)
+                     sent as press KEYS with the keys you set for it in System Settings > Keyboard >
+                     Keyboard Shortcuts; one you turned off is refused; not in Background mode)
+move X Y slow       (slow, normal or fast: the pointer glides there, for menus that close when it jumps)
+move +DX -DY        (from where the pointer is now)
 ```
 
 Each turn also tells the planner the date and time, how old its screenshot is, and, on a computer with more than one display, which display it sees. Three settings in `~/.config/compass/config.toml` shape this: `instructions` (your standing instructions for every request, such as "answer in French"; they never override the safety rules, and a project's own `compass.toml` cannot set them), `notes_per_turn` (how many notes it is shown, 5 by default) and `temperature` (sent to the model only when you set it).
@@ -480,7 +485,7 @@ Compass acts for you and stays out of your way, and you can always stop it:
 - **Background by default in the app.** It acts in your apps while your pointer stays put. Dry-run (plans, posts nothing) and Drive (real mouse and keyboard, its own opt-in in Settings) are one click away. The command line stays dry-run unless you pass `--live` and confirm.
 - **Asks only before what you cannot undo.** Sending a message or email, deleting, purchases and payments, and entering credentials ask first, and so do quitting an app and closing a window or tab. Settings > Safety turns these confirmations off; quitting an app and closing a window or tab still ask.
 - **Esc twice stops everything.** Press it twice within one second; held keys are released. `--live` refuses to start if it cannot listen for this.
-- **Your input wins.** In the CLI and in the app's Drive and Dry-run modes, moving the mouse or typing stops the agent. In Background mode you keep working in other apps while it acts, and Esc twice still stops it. With a gamepad, head pointer or other assistive pointer, set Settings > Safety > Pointer tolerance to Assistive: pointer drift no longer counts as taking over, while a deliberate move, a click or a key still does.
+- **Your input wins.** In the app's Drive and Dry-run modes, moving the mouse or typing pauses the task until you have been still for 1.5 seconds, and stops it if you keep going for 20 seconds. In the CLI it pauses the same way. In Background mode you keep working in other apps while it acts, and Esc twice still stops it. With a gamepad, head pointer or other assistive pointer, set Settings > Safety > Pointer tolerance to Assistive: pointer drift no longer counts as taking over, while a deliberate move, a click or a key still does.
 - **Passwords stay out.** Password and secure field values are never read or sent.
 - **No telemetry.** Timing logs stay on your machine under `runs/`. Frames go only to the model providers you choose; use a local model if that is not acceptable.
 - **MCP stays local.** HTTP binds to `127.0.0.1` and requires a bearer token. Anyone with the token can use the same brain and see screen images. Share it only with trusted clients.

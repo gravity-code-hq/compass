@@ -33,7 +33,6 @@ from ..commands import (
     MUTATING,
     NORM1000,
     Command,
-    LineParser,
     Rejected,
     coordinate_space,
     element_name,
@@ -68,6 +67,11 @@ DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
 # How long a run or batch that ends on an error, a cancel or a closed
 # connection waits for the move back and release that let go of the mouse.
 LET_GO_TIMEOUT_S = 3.0
+# The user touched the mouse or keyboard while a task ran: the task waits
+# until they have been still this long, then looks at the screen again.
+TAKEOVER_QUIET_S = 1.5
+# Still at it after this long: they have taken the job over, and the task stops.
+TAKEOVER_LIMIT_S = 20.0
 # The CLI input monitor's interrupt for a key the user pressed. While a
 # terminal confirmation is open it is the user's answer, not a takeover.
 # The Return (or keypad Enter) that closed the prompt can reach the monitor's
@@ -228,6 +232,9 @@ class BrainConfig:
     # The user's standing instructions, and how many notes a turn lists (Config).
     instructions: str = ""
     notes_per_turn: int = 5
+    # The user's own keys for macOS system shortcuts (hotkeys.load()): name ->
+    # chord, None for one they turned off. Empty: the keys macOS ships with.
+    hotkeys: dict = field(default_factory=dict)
     # Background mode: input goes to one app's pid, so global shortcuts
     # (Spotlight, Start, the app switcher) never reach the system. They are
     # refused here with feedback, and the rest of that turn is skipped: its
@@ -350,6 +357,17 @@ class Printer:
 
 def _mono_to_session(clock: SessionClock, mono: float | None) -> float | None:
     return None if mono is None else clock.from_mono(mono)
+
+
+def shown_cursor(cursor_px, frame, space) -> tuple[int, int] | None:
+    """The pointer in the numbers the model reads and writes: the same
+    figures as the context's "Cursor at:" line (prompt.build_context)."""
+    if cursor_px is None:
+        return None
+    cx, cy = cursor_px
+    if space != "pixels":
+        cx, cy = round(cx * 1000 / max(1, frame.width)), round(cy * 1000 / max(1, frame.height))
+    return cx, cy
 
 
 def _today() -> str:
@@ -479,6 +497,9 @@ class Brain:
         self.timings: list[ActionTiming] = []
         self.extra_images: list[Frame] = []
         self.interrupted = asyncio.Event()
+        self._steered: str | None = (
+            None  # what the user said about the running task (steer), until the next turn reads it
+        )
         # A terminal confirmation is open, and when the last one opened and
         # closed (time.monotonic): see ANSWER_KEY and _answers_prompt.
         self._answering = False
@@ -581,6 +602,23 @@ class Brain:
         self.interrupted.set()
         self._log("interrupt", reason=reason)
 
+    def steer(self, text: str) -> None:
+        """The user said something about the task while it runs ("actually
+        use the blue one"). The lines still coming from this turn are dropped
+        and the next turn plans with it; the request the model and the
+        completion checks read carries it from here on."""
+        text = " ".join(text.split())
+        self.transcript.append(text)
+        self.task = f"{self.task} [then the user said: {text}]"
+        self._done_summary = None
+        self._refused_turn = True  # the screen so far cannot show the changed request is done
+        self._steered = text
+        self.interrupt("steer")
+
+    async def _resumed(self) -> None:
+        """The wait after an interrupt is over and the next turn is about to
+        be planned. A session tells its client here (server/dispatch.py)."""
+
     def add_utterance(self, text: str) -> None:
         """Final transcript. If the task started from a partial, upgrade it."""
         self.transcript.append(text)
@@ -665,17 +703,9 @@ class Brain:
         `hold shift` before the refused line is not left down."""
         if self._refused_turn and not self.cfg.guide and self._lets_go(cmd):
             return False
-        if (
-            self.cfg.background
-            and not self._releasing
-            and (self._refused_turn or global_shortcut(cmd))
-        ):
+        if self.cfg.background and not self._releasing and (self._refused_turn or global_shortcut(cmd)):
             return True
-        if (
-            self.cfg.private_drive
-            and not self._releasing
-            and (self._refused_turn or private_drive_shortcut(cmd))
-        ):
+        if self.cfg.private_drive and not self._releasing and (self._refused_turn or private_drive_shortcut(cmd)):
             return True
         if not self.cfg.guide and not self._releasing and self._refused_turn:
             return True  # the rest of a turn whose earlier line was refused
@@ -1850,7 +1880,7 @@ class Brain:
         )
         extras = self.cfg.extras and not self.cfg.guide
         if extras:
-            prompt += prompt_section(shortcuts=self._shortcuts(), recall=self.cfg.recall)
+            prompt += prompt_section(shortcuts=self._shortcuts(), recall=self.cfg.recall, keys=self.cfg.hotkeys)
         messages = [Message("system", prompt), Message("user", context)]
         self.print(
             f"turn {turn}: frame #{frame.seq} age {1000 * (request_t - obs_t):.0f} ms, "
@@ -1873,6 +1903,8 @@ class Brain:
             elements=table if table else None,
             extras=extras,
             shortcuts=self._shortcuts(),
+            keys=self.cfg.hotkeys,
+            cursor=shown_cursor(cursor_px, frame, self.space),
         )
         queue: asyncio.Queue = asyncio.Queue()
         n_cmds = 0
@@ -2489,14 +2521,28 @@ class Brain:
                 released = self.executor.release_all()
                 if released:
                     self.print(f"released held input: {' '.join(e.describe() for e in released)}")
-                self.print("interrupted: waiting for the user to be idle for 1.5 s")
-                while self.user_idle and self.user_idle() < 1.5 and not self.killswitch.stopped:
+                self.print(f"interrupted: waiting for the user to be idle for {TAKEOVER_QUIET_S} s")
+                paused_at = self.clock.now()
+                while self.user_idle and self.user_idle() < TAKEOVER_QUIET_S and not self.killswitch.stopped:
+                    if self.clock.now() - paused_at > TAKEOVER_LIMIT_S:
+                        self.killswitch.trigger("you took over")
+                        break
                     await asyncio.sleep(0.1)
+                if self.killswitch.stopped:
+                    continue  # the top of the loop ends the run as stopped
                 self.interrupted.clear()
-                self.feedback.append(
-                    "The user interrupted. Earlier commands may already have taken effect: decide from this "
-                    "screenshot what to do next, and do not repeat them blindly."
-                )
+                await self._resumed()
+                if (said := self._steered) is not None:
+                    self._steered = None
+                    self.feedback.append(
+                        f"While you worked the user said: {said!r}. It changes the request: follow it from this "
+                        "screenshot, drop the steps it rules out, and do not repeat what already took effect."
+                    )
+                else:
+                    self.feedback.append(
+                        "The user interrupted. Earlier commands may already have taken effect: decide from this "
+                        "screenshot what to do next, and do not repeat them blindly."
+                    )
             if (why := await self._wait_frames()) is not None:
                 result.status, result.error = "error", f"the app stopped sending the screen: {why}"
                 self.print(f"stopped: {result.error}")

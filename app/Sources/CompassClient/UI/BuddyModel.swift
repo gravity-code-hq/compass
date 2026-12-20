@@ -201,7 +201,19 @@ public final class BuddyModel: ObservableObject {
         confirm = c
     }
 
-    public func setMicLevel(_ level: Double) { rawLevel = min(1, max(0, level)) }
+    /// The live level meter shown next to "Listening" (the pill and the command box).
+    public let meter = MicLevelMeter()
+
+    public func setMicLevel(_ level: Double) {
+        rawLevel = min(1, max(0, level))
+        meter.push(rawLevel)
+    }
+
+    /// The microphone closed: the meter goes flat.
+    public func endMicLevel() {
+        rawLevel = 0
+        meter.reset()
+    }
 
     public func draw(_ i: Ink) {
         ink.append(i)

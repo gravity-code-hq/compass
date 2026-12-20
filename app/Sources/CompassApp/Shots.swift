@@ -19,8 +19,63 @@ enum Shots {
         HistoryStore.enabled = false
     }
 
+    /// `--shot permission-guide-live`: the real helper panel next to a
+    /// stand-in window of this app, for about 2.5 seconds. Never System
+    /// Settings, and no permission is read, asked for or changed: "granted"
+    /// is a flag here. Prints where the panel stood before and after the
+    /// stand-in moved and whether it left once granted; exit 0 when it
+    /// followed the window and left.
+    static func guideLive() -> Never {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        guard let visible = NSScreen.main?.visibleFrame else { exit(2) }
+        let stand = NSWindow(contentRect: NSRect(x: visible.midX - 420, y: visible.midY - 160, width: 560, height: 380),
+                             styleMask: [.titled], backing: .buffered, defer: false)
+        stand.title = "Stand-in for System Settings"
+        stand.alphaValue = 0.05  // listed by the window server, barely seen
+        stand.ignoresMouseEvents = true
+        stand.isReleasedWhenClosed = false
+        stand.orderFrontRegardless()
+        keep.append(stand)
+        let guide = PermissionGuideController()
+        var granted = false
+        guide.settingsPIDs = { [ProcessInfo.processInfo.processIdentifier] }
+        guide.granted = { _ in granted }
+        guide.show(pane: PermissionGuide.Page.accessibility.rawValue)
+        var report: [String: Any] = [:]
+        func beside(_ panel: NSRect?) -> Bool {
+            guard let panel else { return false }
+            return abs(panel.minX - (stand.frame.maxX + PermissionGuide.gap)) < 1
+                && abs(panel.maxY - (stand.frame.maxY - PermissionGuide.topInset)) < 1
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+            report["first"] = guide.shownFrame.map { NSStringFromRect($0) } ?? "not shown"
+            report["beside_at_first"] = beside(guide.shownFrame)
+            stand.setFrameOrigin(NSPoint(x: stand.frame.minX + 90, y: stand.frame.minY - 50))
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+            report["after_move"] = guide.shownFrame.map { NSStringFromRect($0) } ?? "not shown"
+            report["beside_after_move"] = beside(guide.shownFrame)
+            granted = true
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+            report["gone_once_granted"] = guide.shownFrame == nil
+            report["stand_in"] = NSStringFromRect(stand.frame)
+            let ok = report["beside_at_first"] as? Bool == true && report["beside_after_move"] as? Bool == true
+                && report["gone_once_granted"] as? Bool == true
+            report["ok"] = ok
+            if let d = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
+                FileHandle.standardOutput.write(d + Data("\n".utf8))
+            }
+            exit(ok ? 0 : 1)
+        }
+        app.run()
+        exit(1)
+    }
+
     static func run(name: String, argv: [String]) {
         isolateSettings()
+        if name == "permission-guide-live" { guideLive() }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         if let i = argv.firstIndex(of: "--theme"), i + 1 < argv.count {
@@ -29,11 +84,38 @@ enum Shots {
         let state = sample()
         let w: NSWindow
         switch name {
-        case "popover", "popover-demo", "popover-idle", "popover-permission":
+        case "notes", "notes-empty":  // the Notes window for the running task, with notes and before the first one
+            state.brainSession = "shot"
+            state.tasks[0].run = TaskBook.run(session: "shot", task: state.tasks[0].id)
+            state.tasks[0].notes = name == "notes" ? sampleNotes : []
+            w = AppWindows.make(name, state: state)
+        case "instructions", "instructions-own-brain":  // Settings > Privacy > Standing instructions, by itself
             state.provider = "OpenAI"
-            if name == "popover-idle" || name == "popover-permission" {
+            if name == "instructions-own-brain" { state.autoStartBrain = false }  // the user runs their own brain
+            // A titled window: `screencapture -l` cannot read a borderless one that is off screen.
+            w = NSWindow(contentViewController: NSHostingController(rootView: Form {
+                InstructionsSection(state: state, draft: sampleInstructions)
+            }.formStyle(.grouped).tint(P.canopy).frame(width: 530, height: name == "instructions" ? 330 : 390)))
+            w.styleMask = [.titled]
+            w.title = "Settings"
+        case "permission-guide", "permission-guide-screen", "permission-guide-left":
+            // The helper shown next to System Settings (on its right, or its left when there is no room).
+            let page: PermissionGuide.Page = name == "permission-guide-screen" ? .screenRecording : .accessibility
+            w = bare(PermissionGuideView(words: PermissionGuide.words(page), side: name == "permission-guide-left" ? .left : .right)
+                .padding(20).background(P.surfaceSunken))
+        case "pill-listening":  // the overlay's pill with the live microphone meter
+            w = bare(LabelPill(state: .listening, text: "Listening", levels: sampleLevels, onStop: {})
+                .padding(24).background(P.surfaceSunken))
+        case "popover", "popover-demo", "popover-idle", "popover-permission", "popover-listening":
+            state.provider = "OpenAI"
+            if name == "popover-idle" || name == "popover-permission" || name == "popover-listening" {
                 state.tasks = []
                 state.label = .idle
+            }
+            if name == "popover-listening" {  // push to talk held: the word and the live meter
+                state.listening = true
+                state.label = .listening
+                state.overlay.model.meter.show(sampleLevels)
             }
             if name == "popover-permission" {
                 state.status = .off
@@ -69,18 +151,22 @@ enum Shots {
         }
         w.level = .floating
         w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        if name.hasPrefix("popover"), let i = argv.firstIndex(of: "--png"), i + 1 < argv.count {
+        // `--png PATH`: any shot drawn from its own views into a file, off
+        // screen, with no screen capture (so it needs no Screen Recording).
+        if let i = argv.firstIndex(of: "--png"), i + 1 < argv.count {
             let url = URL(fileURLWithPath: argv[i + 1])
             w.setFrameOrigin(NSPoint(x: -20000, y: -20000))
             w.orderFrontRegardless()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + (name.hasPrefix("popover") ? 0.3 : 0.8)) {
                 SelfTest.png(w, to: url)
                 exit(FileManager.default.fileExists(atPath: url.path) ? 0 : 1)
             }
             app.run()
             return
         }
-        w.center()
+        // `--offscreen`: outside every display, so the window is never in the
+        // user's way; `screencapture -l` still reads it by its window id.
+        if argv.contains("--offscreen") { w.setFrameOrigin(NSPoint(x: -20000, y: -20000)) } else { w.center() }
         w.orderFrontRegardless()
         keep.append(w)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
@@ -95,6 +181,29 @@ enum Shots {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { exit(0) }
         app.run()
+    }
+
+    /// A speaking voice as the live meter draws it (oldest bar first).
+    static let sampleLevels: [Double] = [0.12, 0.34, 0.58, 0.41, 0.72, 0.9, 0.55, 0.3, 0.46]
+
+    static let sampleInstructions = "Answer in French.\nNever close my editor.\nUse 24-hour times."
+
+    /// Notes as the agent writes them while it works (made up for the shot).
+    static let sampleNotes = [
+        "Directory is open in the front window; the search field is at the top.",
+        "Typed \"Jev\" into the search field.",
+        "Pressing Search needs a confirmation: waiting for it.",
+    ]
+
+    /// A borderless window sized to one view (a pill, a small panel).
+    static func bare<V: View>(_ view: V) -> NSWindow {
+        let host = NSHostingView(rootView: view)
+        let w = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: [.borderless],
+                         backing: .buffered, defer: false)
+        w.isOpaque = false
+        w.backgroundColor = .clear
+        w.contentView = host
+        return w
     }
 
     /// Sample tasks shaped like the design mock. Never saved to disk.

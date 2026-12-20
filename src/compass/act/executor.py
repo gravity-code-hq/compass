@@ -63,7 +63,7 @@ class Executor:
             return res
         try:
             mapping = Mapping.for_frame(frame) if frame is not None else None
-            res.events = plan_events(cmd, mapping, deepcopy(self.held))
+            res.events = plan_events(cmd, mapping, deepcopy(self.held), pointer=self.pointer)
         except Exception as exc:
             res.error = str(exc)
             return res

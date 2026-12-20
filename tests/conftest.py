@@ -25,3 +25,16 @@ def _no_installed_compass_app(tmp_path_factory: pytest.TempPathFactory, monkeypa
     monkeypatch.setattr(app_status, "APP_PLACES", (home / "Applications/Compass.app",))
     real_check = app_status.check
     monkeypatch.setattr(app_status, "check", lambda home_=None, now=None: real_check(home_ or home, now))
+
+
+@pytest.fixture(autouse=True)
+def _factory_shortcut_keys(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch):
+    """`shortcut NAME` presses the keys this user set in System Settings
+    (brain/hotkeys.py): each test sees no settings file, so the keys macOS
+    ships with, never this computer's."""
+    from compass.brain import hotkeys
+
+    monkeypatch.setattr(hotkeys, "PLIST", tmp_path_factory.mktemp("hotkeys") / "none.plist")
+    hotkeys.load.cache_clear()
+    yield
+    hotkeys.load.cache_clear()

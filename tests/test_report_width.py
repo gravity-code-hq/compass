@@ -1,7 +1,6 @@
 """`compass doctor`'s report has to read on the terminal it is printed to.
 
-On a 40-column window (a split pane, a phone SSH session, Windows Terminal at
-half width) every long line ran back to the margin, so the fix list lost its
+On a 40-column window (a split pane, a phone SSH session) every long line ran back to the margin, so the fix list lost its
 numbers and the brain's status wrapped into the next line's text. The report
 now wraps its own free text to the terminal width, with continuation lines
 indented under the text they belong to, and prints exactly as before on a

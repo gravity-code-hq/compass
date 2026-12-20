@@ -11,7 +11,11 @@ import SwiftUI
 //   Compass.app                      normal launch
 //   CompassApp --shot popover|onboarding|settings|history [--theme light|dark] [--frame-file PATH]
 //                                     render one window with sample data for screenshots
-//                                     (no brain connection, no microphone, no prompts)
+//                                     (no brain connection, no microphone, no prompts). More names:
+//                                     popover-listening, pill-listening, settings-voice (any pane),
+//                                     instructions, notes, notes-empty, permission-guide. With
+//                                     --png PATH a pure SwiftUI shot is drawn to a file off screen;
+//                                     --offscreen keeps a window outside every display.
 //   Compass --self-test DIR          onboarding to the Demo model and a dry run with the
 //                                     app's own brain, settings isolated (see SelfTest.swift)
 //   CompassApp --render-onboarding DIR
@@ -29,6 +33,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// The command box as a floating window, when the menu-bar icon cannot hold the popover.
     var commandPanel: NSPanel?
     private var indicatorObserver: AnyCancellable?
+    /// Follows the Notes window's "Keep on top" toggle.
+    private var notesObserver: AnyCancellable?
     /// Built-in updates (design: src/compass/update.py): nothing is asked until the user clicks
     /// "Check for Updates…" or turns on the daily check.
     var updates: UpdateController?
@@ -88,6 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.delegate = self
 
         state.overlay.show()
+        state.listeningCues = ListeningCuePlayer()  // only the running app plays the listening sounds
         indicatorObserver = state.$status.combineLatest(state.$live, state.$captureMode, state.$privateApp)
             .combineLatest(state.$label, state.$listening)
             .sink { [weak self] _ in
@@ -171,6 +178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func commandView(on screen: NSScreen) -> PopoverView {
         PopoverView(state: state, openSettings: { [weak self] in self?.show("settings") },
                     openHistory: { [weak self] in self?.show("history") },
+                    openNotes: { [weak self] in self?.show("notes") },
                     maximumHeight: CommandBox.maxHeight(visibleFrame: screen.visibleFrame),
                     width: min(PopoverView.preferredWidth, screen.visibleFrame.width))
     }
@@ -387,6 +395,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
             m.addItem(.separator())
         }
+        // Stop: the same path as the Stop buttons and the stop shortcut,
+        // enabled while something runs. It shows the shortcut when that is
+        // registered; the global hotkey is what acts on it from other apps.
+        let stop = NSMenuItem(title: "Stop", action: #selector(stopFromMenu), keyEquivalent: "")
+        stop.target = self
+        stop.isEnabled = state.canStop
+        if stopHotkey != nil, let s = state.companion.stop, let key = s.menuKey {
+            stop.keyEquivalent = key
+            stop.keyEquivalentModifierMask = Self.menuModifiers(s.modifiers)
+        }
+        m.addItem(stop)
+        let notes = NSMenuItem(title: "Notes", action: #selector(openNotesWindow), keyEquivalent: "")
+        notes.target = self
+        m.addItem(notes)
+        m.addItem(.separator())
         let settings = NSMenuItem(title: "Settings…", action: #selector(openSettingsWindow), keyEquivalent: ",")
         settings.target = self
         m.addItem(settings)
@@ -395,6 +418,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc func openSettingsWindow() { show("settings") }
+
+    @objc func stopFromMenu() { state.stop() }
+
+    @objc func openNotesWindow() { show("notes") }
+
+    static func menuModifiers(_ modifiers: Set<Shortcut.Modifier>) -> NSEvent.ModifierFlags {
+        var flags: NSEvent.ModifierFlags = []
+        if modifiers.contains(.control) { flags.insert(.control) }
+        if modifiers.contains(.option) { flags.insert(.option) }
+        if modifiers.contains(.shift) { flags.insert(.shift) }
+        if modifiers.contains(.cmd) { flags.insert(.command) }
+        return flags
+    }
 
     /// The app menu's update item follows the update phase (title, progress, enabled).
     func refreshUpdateItem() {
@@ -417,6 +453,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         w.isReleasedWhenClosed = false
         w.center()
+        if name == "notes" {
+            // Out of the way of the work: the top right corner of the screen.
+            if let v = (w.screen ?? NSScreen.main)?.visibleFrame {
+                w.setFrameOrigin(NSPoint(x: v.maxX - w.frame.width - 24, y: v.maxY - w.frame.height - 24))
+            }
+            notesObserver = state.$notesOnTop.sink { [weak w] on in
+                if let w { NotesWindow.apply(onTop: on, to: w) }
+            }
+        }
         windows[name] = w
         w.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -432,14 +477,18 @@ enum AppWindows {
         case "onboarding":
             view = AnyView(OnboardingView(state: state, finish: onboardingDone))
             style.insert(.fullSizeContentView)
-        case "settings", "settings-models":  // the second is a shot name (Shots.swift)
-            view = AnyView(SettingsView(state: state, pane: name == "settings-models" ? .models : .general))
+        case _ where name == "settings" || name.hasPrefix("settings-"):  // "settings-voice" and so on are shot names (Shots.swift)
+            let pane = SettingsView.Pane.allCases.first { "settings-" + $0.rawValue.lowercased() == name } ?? .general
+            view = AnyView(SettingsView(state: state, pane: pane))
             title = "Settings"
             style.insert(.fullSizeContentView)
         case "history":
             view = AnyView(HistoryView(state: state))
             title = "History"
             style.insert(.fullSizeContentView)
+        case "notes", "notes-empty":  // the second is a shot name (Shots.swift)
+            view = AnyView(NotesView(state: state))
+            title = "Notes"
         case "disclosure":
             view = AnyView(DisclosureView(state: state, done: onboardingDone))
             title = "What Compass sends"
@@ -454,11 +503,12 @@ enum AppWindows {
             w.titlebarAppearsTransparent = true
             w.titleVisibility = .hidden
         }
-        if name == "settings" || name == "history" {
+        if name.hasPrefix("settings") || name == "history" {
             // Quiet chrome like the mock: no visible title, content runs under the bar.
             w.titleVisibility = .hidden
             w.titlebarAppearsTransparent = true
         }
+        if name.hasPrefix("notes") { NotesWindow.configure(w, onTop: state.notesOnTop) }
         return w
     }
 }

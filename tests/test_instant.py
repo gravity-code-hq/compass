@@ -5,7 +5,6 @@ import asyncio
 import json
 import socket
 import statistics
-import sys
 import time
 from contextlib import asynccontextmanager
 from io import BytesIO

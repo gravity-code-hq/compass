@@ -58,6 +58,14 @@ def test_stop_cancels_the_planner_before_waiting_for_speech_cleanup(monkeypatch,
             await session.receive(json.dumps({"type": "computer.input.nack", "data": nack}))
 
             assert not commands
+            if scope == "user-input":
+                # A touch pauses the task (Session.take_over): the planner's
+                # late line is not sent, and nothing is stopped.
+                cleaning_up.set()
+                await asyncio.sleep(0.05)
+                assert not commands and not session.job.done() and session.takeover_t is not None
+                assert session.describe(session.tasks.get(task["task_id"]))["state"] == "active"
+                return
             assert session.job.done() and session.transcription.done()
             assert session.describe(session.tasks.get(task["task_id"]))["state"] == "stopped"
             assert not session.pending and not session.turn_busy()

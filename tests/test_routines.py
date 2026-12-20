@@ -62,7 +62,7 @@ class App:
 
     def frame(self, *elements):
         seq = self.session.ring.seq + 1
-        # A post-Esc frame must be strictly later, even on a coarse Windows clock.
+        # A post-Esc frame must be strictly later, even on a coarse clock.
         self.session.clock.t0_mono -= 0.05
         self.session.media(HEADER.pack(1, 0.1, seq) + jpeg())
         self.session.elements.put(table(*elements, seq=seq))

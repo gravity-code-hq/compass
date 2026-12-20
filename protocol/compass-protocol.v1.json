@@ -187,9 +187,11 @@
         "text": {"type": "string"},
         "routine_only": {"type": "boolean", "description": "Explicit Run button. Reject if the named routine is absent. Never treat the name as a new planner prompt."},
         "replay": {"type": "boolean", "description": "true: a History replay. The title may be model text, so the task starts with origin model and is never remembered. Absent or false: typed by the user."},
-        "selection": {"$ref": "#/$defs/Selection"}
+        "selection": {"$ref": "#/$defs/Selection"},
+        "resumed": {"type": "array", "maxItems": 10, "items": {"type": "string", "maxLength": 300},
+          "description": "Present: this request is a task that was still running when the app or the brain quit or crashed, asked again by the user. The items are that task's notes as the client last saw them (task.updated notes), oldest first; an empty list when it had none. The brain tells the planner the task was cut off and may be partly done, and gives it the notes as untrusted data. Never with replay."}
       },
-      "examples": [{"text": "show me a dry run"}, {"text": "show me a dry run", "replay": true}, {"text": "run weekly report", "routine_only": true}, {"text": "make this shorter", "selection": "We would like to take this opportunity to thank you."}]
+      "examples": [{"text": "show me a dry run"}, {"text": "export the report", "resumed": ["opened the Q3 sheet"]}, {"text": "show me a dry run", "replay": true}, {"text": "run weekly report", "routine_only": true}, {"text": "make this shorter", "selection": "We would like to take this opportunity to thank you."}]
     },
     "RoutineStep": {
       "description": "Resolve a role and label in the live table. A type step uses a one-based word in the original request, never an arbitrary command or a field value. A plan step hands off to the normal planner.",

@@ -765,7 +765,7 @@ def watch_user_input(brain, executor, loop):
 async def _run_async(args, cfg: Config) -> int:
     from .act.backend import make_input_backend
     from .act.executor import Executor
-    from .brain import Brain, BrainConfig, Printer, timing_table
+    from .brain import Brain, BrainConfig, Printer, hotkeys, timing_table
     from .capture.backends import make_backend
     from .capture.capturer import Capturer
     from .capture.displays import cursor_position, pick_display
@@ -884,6 +884,7 @@ async def _run_async(args, cfg: Config) -> int:
             show_events=not args.quiet,
             instructions=cfg.instructions,
             notes_per_turn=cfg.notes_per_turn,
+            hotkeys=hotkeys.load(),
         ),
     )
 

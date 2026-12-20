@@ -6,12 +6,15 @@ public struct LabelPill: View {
     public let state: BuddyState
     public let text: String
     public var time: Double = 0
+    /// The live microphone meter (`MicLevelMeter.bars`), drawn only while listening.
+    public var levels: [Double]?
     public var onStop: () -> Void
 
-    public init(state: BuddyState, text: String, time: Double = 0, onStop: @escaping () -> Void) {
+    public init(state: BuddyState, text: String, time: Double = 0, levels: [Double]? = nil, onStop: @escaping () -> Void) {
         self.state = state
         self.text = text
         self.time = time
+        self.levels = levels
         self.onStop = onStop
     }
 
@@ -20,6 +23,7 @@ public struct LabelPill: View {
             Circle().fill(state.dot).frame(width: 6, height: 6)
                 .opacity(state == .listening ? 0.55 + 0.45 * cos(2 * .pi * time / 1.2) : 1)
             labelText
+            if state == .listening, let levels { MicLevelBars(bars: levels, height: 12) }
             Button(action: onStop) {
                 ZStack {
                     Circle().fill(Theme.Palette.ink.opacity(0.10))

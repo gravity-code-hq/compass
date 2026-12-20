@@ -4,8 +4,8 @@ it went down, not over whatever a drag ended on.
 5. MCP act, Live act and Insert (`raw`) never let go of a held button, and
    the caller then went back to Listening.
 6. After a 3 s stall on the move back, the server sent the move but not the
-   release. The clients' own stops (Esc twice, takeover, closing) are tested
-   in Swift (ClientTests) and Rust (session_fake.rs).
+   release. The client's own stops (Esc twice, takeover, closing) are tested
+   in Swift (ClientTests).
 
 The fake planner and a fake decider scoring every action low; no real model.
 """

@@ -11,11 +11,10 @@ import json
 import re
 
 import pytest
-from brain_host import as_brain_host
 from test_brain import make
 
 from compass import config
-from compass.brain.extras import MAX_KEPT, SHORTCUTS, Directive, PlannerParser, read
+from compass.brain.extras import MAX_KEPT, SHORTCUTS, Directive, PlannerParser, prompt_section, read
 from compass.brain.prompt import build_context
 from compass.commands import Command, Rejected, parse_line
 from compass.config import Config, ConfigError, load_config
@@ -208,11 +207,8 @@ def test_a_shortcut_is_pressed_for_real_and_shown_back_as_written(monkeypatch):
     assert "shortcut NAME" in system(provider)
 
 
-@pytest.mark.parametrize("cfg", [{"background": True}, {"platform": "windows"}, {"platform": "linux"}])
-def test_shortcut_is_not_offered_where_it_cannot_reach_the_system(cfg, monkeypatch):
-    cfg = {"platform": "macos", **cfg}
-    as_brain_host(monkeypatch, cfg["platform"])
-    brain, provider, backend, _ = make(["shortcut mission_control\n", 'done "ok"\n'], **cfg)
+def test_shortcut_is_not_offered_where_it_cannot_reach_the_system():
+    brain, provider, backend, _ = make(["shortcut mission_control\n", 'done "ok"\n'], platform="macos", background=True)
     asyncio.run(brain.run("t"))
     assert "shortcut NAME" not in system(provider)
     assert "shortcut is not available here" in context(provider, 1)
@@ -385,3 +381,162 @@ def test_a_client_is_asked_first_and_never_sees_a_brain_only_line(monkeypatch):
             assert "- plan: press the button" in planner.calls[1]["messages"][1].content
 
     asyncio.run(run())
+
+
+# --- the user's own shortcut keys (hotkeys.py)
+
+
+def _hotkeys_file(tmp_path, entries):
+    import plistlib
+
+    path = tmp_path / "com.apple.symbolichotkeys.plist"
+    path.write_bytes(plistlib.dumps({"AppleSymbolicHotKeys": entries}))
+    return path
+
+
+def _key(code, flags, enabled=True):
+    return {"enabled": enabled, "value": {"parameters": [65535, code, flags], "type": "standard"}}
+
+
+def test_the_users_own_keys_are_read_from_system_settings(tmp_path):
+    from compass.brain import hotkeys
+
+    path = _hotkeys_file(
+        tmp_path,
+        {
+            "32": _key(126, 0x840000),  # Mission Control: ctrl+up, with the fn bit macOS adds to arrows
+            "64": _key(49, 0x180000),  # Spotlight moved to cmd+alt+space
+            "36": _key(103, 0, enabled=False),  # Show Desktop turned off
+            "17": {"enabled": False},  # Zoom in: off, no key stored
+            "160": _key(37, 0x120000),  # Launchpad given cmd+shift+l
+            "28": _key(999, 0x100000),  # a key code press cannot write
+            "9999": _key(0, 0),  # not a shortcut we name
+        },
+    )
+    assert hotkeys.read(path) == {
+        "mission_control": "ctrl+up",
+        "spotlight": "cmd+alt+space",
+        "show_desktop": None,
+        "zoom_in": None,
+        "launchpad": "cmd+shift+l",
+    }
+
+
+@pytest.mark.parametrize("content", [None, b"not a plist", b""])
+def test_a_missing_or_broken_settings_file_means_the_factory_keys(tmp_path, content):
+    from compass.brain import hotkeys
+
+    path = tmp_path / "keys.plist"
+    if content is not None:
+        path.write_bytes(content)
+    assert hotkeys.read(path) == {}
+
+
+def test_every_key_a_settings_file_can_name_is_one_press_can_write():
+    from compass.brain import hotkeys
+
+    for code in hotkeys._KEY_NAMES:
+        keys = hotkeys.chord([65535, code, 0x1E0000])
+        assert keys and keys.startswith("cmd+ctrl+alt+shift+")
+        assert isinstance(parse_line(f"press {keys}", width=100, height=100), Command), keys
+
+
+def test_every_named_shortcut_id_is_a_shortcut_the_planner_can_ask_for():
+    from compass.brain import hotkeys
+    from compass.brain.extras import SHORTCUTS
+
+    # Launchpad and Notification Center have no key until the user gives them one.
+    assert set(hotkeys.IDS) - set(SHORTCUTS) == {"launchpad", "notification_center"}
+    assert len(set(hotkeys.IDS.values())) == len(hotkeys.IDS)
+
+
+def test_a_shortcut_presses_the_users_key_and_refuses_one_they_turned_off():
+    keys = {"spotlight": "cmd+alt+space", "show_desktop": None, "launchpad": "cmd+shift+l"}
+    assert read("shortcut spotlight", shortcuts=True, keys=keys) == "press cmd+alt+space"
+    assert read("shortcut launchpad", shortcuts=True, keys=keys) == "press cmd+shift+l"
+    assert read("shortcut mission_control", shortcuts=True, keys=keys) == "press ctrl+up"
+    off = read("shortcut show_desktop", shortcuts=True, keys=keys)
+    assert isinstance(off, Rejected) and "turned off" in off.reason
+    # Without the user's keys Launchpad has none, so it is not a known name.
+    assert isinstance(read("shortcut launchpad", shortcuts=True), Rejected)
+    section = prompt_section(shortcuts=True, recall=False, keys=keys)
+    assert "launchpad" in section and "show_desktop" not in section and "mission_control" in section
+
+
+def test_the_brain_presses_the_users_key_for_a_shortcut():
+    brain, provider, backend, _ = make(
+        ["shortcut spotlight\nshortcut show_desktop\n", 'done "ok"\n'],
+        platform="macos",
+        hotkeys={"spotlight": "cmd+alt+space", "show_desktop": None},
+    )
+    brain.cfg.dry_run = False
+    asyncio.run(brain.run("open spotlight"))
+    assert "shortcut spotlight (ok" in context(provider, 1)
+    assert "turned off" in context(provider, 1)
+    assert "show_desktop" not in system(provider)
+    # option went down for the user's chord; the factory one (cmd+space) has no option
+    from compass.act.keys import KEY_CODES
+
+    assert any(getattr(e, "keycode", None) == KEY_CODES["option"] for e in backend.posted)
+
+
+# --- pointer speed and relative moves
+
+
+def test_a_speed_word_becomes_a_timed_move():
+    from compass.brain.extras import SPEED_MS
+
+    assert read("move 300 200 slow") == f"move 300 200 ms={SPEED_MS['slow']}"
+    assert read("hover 300,200 Fast") == f"move 300 200 ms={SPEED_MS['fast']}"
+    assert SPEED_MS["slow"] > SPEED_MS["normal"] > SPEED_MS["fast"] > 0
+    # Plain and timed moves are wire lines already, and prose stays prose.
+    for line in ("move 300 200", "move 300 200 ms=250", "Move the file to the trash", "hover over the menu"):
+        assert read(line) is None
+
+
+def test_a_relative_move_starts_where_the_pointer_is():
+    assert read("move +0 -40", cursor=(500, 300), bounds=(999, 599)) == "move 500 260"
+    assert read("move -120 +15 slow", cursor=(500, 300), bounds=(999, 599)) == "move 380 315 ms=900"
+    assert read("move +5 +5 ms=200", cursor=(500, 300), bounds=(999, 599)) == "move 505 305 ms=200"
+    unknown = read("move +0 -40")
+    assert isinstance(unknown, Rejected) and "not known" in unknown.reason
+    outside = read("move +600 +0", cursor=(500, 300), bounds=(999, 599))
+    assert isinstance(outside, Rejected) and "outside" in outside.reason and "500 300" in outside.reason
+    half = read("move +10 40", cursor=(500, 300))
+    assert isinstance(half, Rejected) and "signs both" in half.reason
+
+
+def test_the_parser_sends_a_relative_move_as_a_plain_one():
+    parser = PlannerParser(width=1000, height=600, cursor=(500, 300))
+    (cmd,) = parser.feed("move +0 -40 slow\n")
+    assert isinstance(cmd, Command) and cmd.raw == "move 500 260 ms=900"
+    assert cmd.as_written == "move +0 -40 slow"
+    again = parse_line(cmd.raw, width=1000, height=600)
+    assert isinstance(again, Command) and again.args["ms"] == 900
+    # On the 0-1000 grid the pointer and the result are grid numbers.
+    grid = PlannerParser(width=2000, height=1000, space="norm1000", cursor=(500, 500))
+    (cmd,) = grid.feed("move +100 +0\n")
+    assert (cmd.args["x"], cmd.args["y"]) == (1200, 500)
+
+
+def test_the_pointer_of_an_app_session_is_placed_in_the_frame():
+    from types import SimpleNamespace
+
+    from compass.server.dispatch import SessionBrain
+
+    def at(pointer, meta, displays):
+        s = SimpleNamespace(local=False, state={"pointer": pointer} if pointer else {}, displays=displays)
+        brain = SimpleNamespace(executor=SimpleNamespace(s=s))
+        frame = Frame(b"", 2000, 1000, 0.0)
+        frame.meta.update(meta)
+        return SessionBrain._cursor_px(brain, frame)
+
+    main = {1: {"id": 1, "origin": [0, 0], "width_pt": 1000, "height_pt": 500}}
+    assert at({"x": 250, "y": 100}, {"display": 1}, main) == (500, 200)
+    # Cropped to an app's window: the region wins over the display.
+    assert at({"x": 250, "y": 100}, {"display": 1, "region": [200, 50, 500, 250]}, main) == (200, 200)
+    # On another display, no report yet, or a display the session was never told about.
+    assert at({"x": 1500, "y": 100}, {"display": 1}, main) is None
+    assert at(None, {"display": 1}, main) is None
+    assert at({"x": 250, "y": 100}, {"display": 9}, main) is None
+    assert at({"x": 250, "y": 100}, {"display": 1}, {1: {"id": 1}}) is None

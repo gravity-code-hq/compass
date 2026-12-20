@@ -51,6 +51,32 @@ def test_drag_takes_waypoints_and_a_duration():
     assert format_command(cmd("drag 1 2 3 4")) == "drag 1 2 3 4"
 
 
+def test_move_takes_a_duration():
+    assert cmd("move 10 20 ms=300").args == {"x": 10, "y": 20, "ms": 300}
+    assert cmd("move 10 20 MS=1").args == {"x": 10, "y": 20, "ms": 1}
+    assert cmd("move(10, 20, ms=10000)").args == {"x": 10, "y": 20, "ms": 10_000}
+    assert cmd("hover 10 20 ms=250").args == {"x": 10, "y": 20, "ms": 250}
+    # Without ms= a move is what it was, and anything else after X Y is still ignored.
+    assert cmd("move 10 20").args == {"x": 10, "y": 20}
+    assert cmd("move 10 20 slowly").args == {"x": 10, "y": 20}
+    assert cmd("move 10 20 ms=300 slowly").args == {"x": 10, "y": 20}
+    # ASCII only, as for drag: a digit of another script, or ſ for s, is "anything else".
+    for junk in ("ms=٣", "mſ=250", "ms=", "ms=1234567", "ms=-5", "ms=2.5"):
+        assert cmd(f"move 10 20 {junk}").args == {"x": 10, "y": 20}, junk
+    assert parse_line("move 10 20 ms=0").reason == "move ms must be 1-10000"
+    assert parse_line("move 10 20 ms=10001").reason == "move ms must be 1-10000"
+    assert parse_line("move 10 20 30 ms=5").reason == "move takes X Y ms=N"
+    assert parse_line("move 10 20 slowly ms=5").reason == "move takes X Y ms=N"
+    assert parse_line("move 10 ms=5").reason == "move needs X Y"
+    assert parse_line("move 500 6 ms=5", width=100, height=100).reason == "point 500,6 outside screenshot"
+    assert cmd("double 10 20 ms=300").args == {"x": 10, "y": 20}  # only a move takes a time
+    # On the 0-1000 grid the point is converted and the time kept.
+    (grid,) = parse_all("move 500 500 ms=300\n", width=200, height=100, space="norm1000")
+    assert grid.args == {"x": 100, "y": 50, "ms": 300}
+    assert grid.raw == "move 100 50 ms=300" and format_command(grid) == grid.raw
+    assert format_command(cmd("move 1 2")) == "move 1 2"
+
+
 def test_basic_verbs():
     assert cmd("move 10 20").args == {"x": 10, "y": 20}
     assert cmd("click 5 6").args == {"x": 5, "y": 6, "button": "left", "count": 1}

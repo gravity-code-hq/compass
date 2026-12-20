@@ -14,7 +14,6 @@ from compass import instant
 from compass.commands import Command, Rejected, parse_line, quote
 from compass.safety.gate import SafetyGate
 from compass.types import Frame
-from brain_host import as_brain_host
 
 
 MUST_DENY_SCHEME = [
@@ -93,24 +92,11 @@ def frame():
     return Frame(seq=1, t=0.0, width=640, height=400, jpeg=b"")
 
 
-@pytest.mark.parametrize(
-    "platform, line",
-    [
-        ("macos", "press cmd+shift+d"),
-        ("macos", "press cmd+return"),
-        ("windows", "press ctrl+return"),
-        ("windows", "press alt+s"),
-        # Linux uses the same send shortcuts as Windows.
-        ("linux", "press ctrl+enter"),
-        ("linux", "press alt+s"),
-    ],
-)
-def test_sending_the_draft_still_asks(platform, line, monkeypatch):
+@pytest.mark.parametrize("line", ["press cmd+shift+d", "press cmd+return"])
+def test_sending_the_draft_still_asks(line):
     # A mail draft opened by `open "mailto:..."` is sent with Mail's
-    # Cmd+Shift+D or Cmd+Return on a Mac, and with Outlook's Ctrl+Enter or
-    # Alt+S on Windows and Linux: the gate asks for each, whatever the score.
-    as_brain_host(monkeypatch, platform)
-    gate = SafetyGate(platform=platform)
+    # Cmd+Shift+D or Cmd+Return: the gate asks for each, whatever the score.
+    gate = SafetyGate(platform="macos")
     verdict = asyncio.run(gate.check(parse_line(line), frame(), "Task: email Sam the notes"))
     assert verdict.action == "confirm", verdict
     assert "send" in verdict.reason

@@ -844,10 +844,7 @@ def test_mac_front_pid_is_none_when_lsappinfo_fails(monkeypatch):
     assert MacFrontApp().front_pid() is None
 
 
-def test_only_macos_has_a_front_app_reader(monkeypatch):
-    monkeypatch.setattr(focus.sys, "platform", "win32")
-    assert make_front_app() is None
-    monkeypatch.setattr(focus.sys, "platform", "darwin")
+def test_the_front_app_reader_is_the_mac_one():
     assert isinstance(make_front_app(), MacFrontApp)
 
 

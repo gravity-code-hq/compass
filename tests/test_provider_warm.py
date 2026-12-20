@@ -22,8 +22,6 @@ from compass.providers import chatgpt
 from compass.server import Hub
 from compass.server import session as session_mod
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="no Codex is trusted on Windows yet")
-
 
 @pytest.fixture
 def codex(tmp_path):

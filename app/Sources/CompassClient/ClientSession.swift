@@ -132,6 +132,19 @@ public final class ClientSession {
         config.interruptsOnInput && !takeoverPending && !stopped &&
             (planning || busy || !executor.held.isEmpty)
     }
+    /// After a takeover the brain pauses the task until the user is quiet, so
+    /// the user's input is still reported to it for a while (TakeoverWatch).
+    private(set) var takeoverWatch = TakeoverWatch()
+    /// A takeover was sent a moment ago and the brain has not moved on: user
+    /// input at `t` is reported. Never where input does not interrupt
+    /// (Background, Guide), nor after Esc twice or Stop.
+    func reportsActivity(at t: Double) -> Bool {
+        config.interruptsOnInput && !stopped && takeoverWatch.active(at: t)
+    }
+    /// What the input tap asks before it weighs an event: there is work to
+    /// interrupt, or a takeover whose aftermath is being reported. The same
+    /// rule decides both (the pointer tolerance: what counts as the user).
+    var watchesInput: Bool { acceptsTakeover || reportsActivity(at: clock.now()) }
     var capturer: ScreenCapturer?
     var tap: UserInputTap?
     var history: FrameHistory
@@ -283,9 +296,9 @@ public final class ClientSession {
         if config.inputTap || config.mode == .drive {
             let t = UserInputTap(clock: clock)
             t.tolerance = config.takeoverTolerance
-            t.agentBusy = { [weak self] in self?.acceptsTakeover ?? false }
-            t.onDecision = { [weak self] d, _ in
-                DispatchQueue.main.async { self?.userInput(d) }
+            t.agentBusy = { [weak self] in self?.watchesInput ?? false }
+            t.onDecision = { [weak self] d, input in
+                DispatchQueue.main.async { self?.userInput(d, at: input.time) }
             }
             t.onEscape = { [weak self] in
                 DispatchQueue.main.async { self?.escapePressed() }
@@ -316,6 +329,7 @@ public final class ClientSession {
 
     public func close() {
         stopped = true
+        takeoverWatch.end()
         connection.onEvent = nil
         connection.onOpen = nil
         connection.onClose = nil
@@ -854,12 +868,19 @@ public final class ClientSession {
                     takeoverPending = false
                     halt(nack: nil)
                 }
+                // Paused keeps the report of user input going: the brain is
+                // waiting for the user to go quiet. Any other label, once the
+                // brain has answered the takeover, means it moved on: working
+                // again (input then interrupts the usual way), asking the
+                // user, or done.
+                if l.label != "Paused", !takeoverPending { takeoverWatch.end() }
                 overlay?.model.setLabel(Self.shownLabel(l.label, microphoneOpen: microphoneCapturing), detail: l.detail)
                 events.label(l)
             }
         case EventType.commands:
             guard !takeoverPending else { return }  // old commands may still be in flight
             if let c = try? env.payload(CommandsEvent.self) {
+                takeoverWatch.end()  // the task goes on: input interrupts again, the usual way
                 // A command delivered again never runs twice; the brain
                 // already has (or will get) the first run's result.
                 let fresh = c.cmds.filter { cmd in
@@ -881,7 +902,10 @@ public final class ClientSession {
             }
         case EventType.confirmRequest:
             guard !takeoverPending else { return }
-            if let r = try? env.payload(ConfirmRequest.self) { confirm(r) }
+            if let r = try? env.payload(ConfirmRequest.self) {
+                takeoverWatch.end()  // answering the pill is not the user taking over
+                confirm(r)
+            }
         case EventType.inkDraw:
             if let i = try? env.payload(InkDraw.self) { ink(i) }
         case EventType.say:
@@ -889,6 +913,7 @@ public final class ClientSession {
         case EventType.taskUpdated:
             if let t = try? env.payload(TaskUpdated.self) {
                 if t.state == "done", overlay?.model.state != .error { overlay?.model.set(state: .done) }
+                if t.state == "done" { takeoverWatch.end() }
                 events.task(t)
             }
         case EventType.axQuery:
@@ -1247,6 +1272,11 @@ public final class ClientSession {
                     return
                 }
                 if out.ok, command.isShow { self.show(command, mapping: mapping, outcome: out) }
+                // The element was scrolled into view first: the companion
+                // flew to where it was, so it follows it to where it is.
+                if out.ok, out.observed["scrolled"] == "true", let c = out.cursor, let o = self.overlay, self.config.flyToTargets {
+                    o.model.fly(to: c)
+                }
                 self.finish(cmd, out)
             }
         }
@@ -1282,10 +1312,21 @@ public final class ClientSession {
 
     // MARK: - Stop paths
 
-    func userInput(_ d: InputArbiter.Decision) {
+    /// `time`: when the input happened, on the session clock (nil: now).
+    func userInput(_ d: InputArbiter.Decision, at time: Double? = nil) {
+        let t = time ?? clock.now()
         switch d {
         case .ignore: return
-        case .interrupt: halt(nack: .userInput)
+        case .interrupt:
+            guard !acceptsTakeover, reportsActivity(at: t) else {
+                halt(nack: .userInput, at: t)
+                return
+            }
+            // Nothing of ours is running or held (the takeover stopped and
+            // released it all): only tell the brain the user is still at it.
+            if takeoverWatch.report(at: t) {
+                send(EventType.inputNack, InputNack(scope: .userInput, cmdIDs: [], released: []))
+            }
         case .killAll:
             halt(nack: .escape)
             stopped = true
@@ -1299,7 +1340,8 @@ public final class ClientSession {
     }
 
     /// Cancel pending work, release held input, tell the brain.
-    func halt(nack scope: NackScope?) {
+    /// `time`: when the user's input happened, on the session clock (nil: now).
+    func halt(nack scope: NackScope?, at time: Double? = nil) {
         let interruptPlan = scope == .userInput && config.interruptsOnInput && planning && !takeoverPending
         planning = false
         overlay?.model.cancelPreview()  // nothing previewed runs after a stop
@@ -1309,6 +1351,7 @@ public final class ClientSession {
         if scope == .escape {
             voice.flush()
             escapePressed()
+            takeoverWatch.end()  // Esc twice or Stop ends everything, this too
         }
         inFlight = nil
         busy = false
@@ -1320,7 +1363,10 @@ public final class ClientSession {
         }
         guard let scope else { return }
         if interruptPlan || !ids.isEmpty || scope == .escape || !released.isEmpty {
-            if scope == .userInput { takeoverPending = true }
+            if scope == .userInput {
+                takeoverPending = true
+                takeoverWatch.begin(at: time ?? clock.now())  // and keep reporting the user's input
+            }
             send(EventType.inputNack, InputNack(scope: scope, cmdIDs: ids, released: released))
             events.log("nack \(scope.rawValue) cmds=\(ids) released=\(released)")
         }

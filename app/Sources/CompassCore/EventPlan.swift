@@ -105,8 +105,40 @@ public enum EventPlanner {
         return (steps, max(1, ms / steps.reduce(0, +)))
     }
 
+    /// A timed move (`move X Y ms=N`): the points the pointer passes and the
+    /// pause before each, in ms. The same steps as one leg of a timed drag
+    /// (`dragStepMs`, `maxDragSteps`); the last point is `end` itself.
+    /// Mirrors `glide_steps` in act/events.py.
+    public static func glideSteps(from start: (x: Double, y: Double), to end: (x: Double, y: Double), ms: Int)
+        -> (points: [(x: Double, y: Double)], pause: Int)
+    {
+        let (steps, pause) = dragSteps([(start.x, start.y), (end.x, end.y)], ms: ms)
+        let n = steps[0]
+        // (b - a) * i / n, in that order, as in events.py: the same doubles.
+        var points = (1..<n).map { i -> (x: Double, y: Double) in
+            (start.x + (end.x - start.x) * Double(i) / Double(n), start.y + (end.y - start.y) * Double(i) / Double(n))
+        }
+        points.append(end)
+        return (points, pause)
+    }
+
+    /// The pointer rests on a click's target this long before the button goes
+    /// down. Some controls only appear, or only take a click, once the pointer
+    /// has been over them (rows that show their buttons on hover, menus that
+    /// open on hover, web pages that wait for mouseover). Long enough for an
+    /// app to handle the move in a few of its frames, short enough to go
+    /// unnoticed in a click. Only pixel clicks plan it: never `type`, keys,
+    /// scrolls, drags, or an element (`#N`) command that acts through
+    /// accessibility. Planned here only: act/events.py plans a click without
+    /// it, and the command-line executor (act/executor.py) pauses by itself
+    /// between the move and the press.
+    public static let hoverDwellMs = 80
+
     /// Translate one command into OS events. Mutates `held` for hold/release.
-    public static func plan(_ cmd: Command, mapping: Mapping?, held: inout HeldState) throws -> [OSEvent] {
+    /// `pointer`: where the pointer is now (global points), when the caller
+    /// knows. Only a timed move starts from it; without it that move jumps.
+    public static func plan(_ cmd: Command, mapping: Mapping?, held: inout HeldState,
+                            pointer: (x: Double, y: Double)? = nil) throws -> [OSEvent] {
         let f = held.flags
         func g(_ x: Int, _ y: Int) throws -> (Double, Double) {
             guard let m = mapping else { throw PlanError.noMapping }
@@ -114,13 +146,21 @@ public enum EventPlanner {
             return (p.x, p.y)
         }
         switch cmd {
-        case .move(let x, let y):
+        case .move(let x, let y, let ms):
             let (gx, gy) = try g(x, y)
-            if let b = held.button { return [OSEvent(.mouseDrag, x: gx, y: gy, button: b, flags: f)] }
-            return [OSEvent(.mouseMove, x: gx, y: gy, flags: f)]
+            // Moving with a held button is a drag.
+            func step(_ px: Double, _ py: Double) -> OSEvent {
+                if let b = held.button { return OSEvent(.mouseDrag, x: px, y: py, button: b, flags: f) }
+                return OSEvent(.mouseMove, x: px, y: py, flags: f)
+            }
+            guard let ms, let pointer else { return [step(gx, gy)] }
+            // `move X Y ms=N`: wait, step, wait, step... and arrive after N ms.
+            let (points, pause) = glideSteps(from: pointer, to: (gx, gy), ms: ms)
+            return points.flatMap { [OSEvent(.sleep, ms: pause), step($0.x, $0.y)] }
         case .click(let x, let y, let button, let count):
             let (gx, gy) = try g(x, y)
-            var evs = [OSEvent(.mouseMove, x: gx, y: gy, flags: f)]
+            // The move is the hover: the pointer arrives, rests, then presses.
+            var evs = [OSEvent(.mouseMove, x: gx, y: gy, flags: f), OSEvent(.sleep, ms: hoverDwellMs)]
             for n in 1...count {
                 evs.append(OSEvent(.mouseDown, x: gx, y: gy, button: button, clickState: n, flags: f))
                 evs.append(OSEvent(.mouseUp, x: gx, y: gy, button: button, clickState: n, flags: f))

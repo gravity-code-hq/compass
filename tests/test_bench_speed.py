@@ -121,8 +121,7 @@ def test_trace_runs_offline_through_the_real_wire(bench, tmp_path, monkeypatch):
     """One run per scenario, fast stand-in latencies: every clock is measured
     from the end of speech and in order; the instant scroll needs no planner.
     "In order" allows equal readings: the first feedback can come within the
-    same millisecond, or the same 15.6 ms Windows clock tick, as the endpoint
-    (the Windows runner read endpoint 548 ms and feedback 548 ms)."""
+    same millisecond as the endpoint."""
     # The bench drops API keys and sets the fake provider's timings for its
     # process: give it a copy so the rest of the suite sees the old values.
     monkeypatch.setattr(os, "environ", os.environ.copy())
@@ -147,7 +146,6 @@ def test_trace_runs_offline_through_the_real_wire(bench, tmp_path, monkeypatch):
     assert click["ok"] and click["pointer_ms"] is not None and click["pointer_ms"] <= click["action_ms"], click
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="no Codex is trusted on Windows yet")
 def test_codex_stub_planner_runs_a_task_with_its_start_up_delay(bench, tmp_path, monkeypatch):
     """--planner codex-stub: the chatgpt: provider on tests/codex_stub.py, a
     fresh app-server per run that takes --codex-start-ms to answer."""

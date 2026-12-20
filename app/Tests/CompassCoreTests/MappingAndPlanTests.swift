@@ -40,11 +40,75 @@ import Testing
         var held = HeldState()
         let m = Mapping(shotW: 1512, shotH: 982, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 1512, heightPt: 982, scale: 1))
         let evs = try EventPlanner.plan(.click(x: 10, y: 20, button: .left, count: 1), mapping: m, held: &held)
-        #expect(evs.map(\.kind) == [.mouseMove, .mouseDown, .mouseUp])
-        #expect(evs[1].x == 10.5)
+        #expect(evs.map(\.kind) == [.mouseMove, .sleep, .mouseDown, .mouseUp])
+        #expect(evs[2].x == 10.5)
         let dbl = try EventPlanner.plan(.double(x: 10, y: 20), mapping: m, held: &held)
         #expect(dbl.filter { $0.kind == .mouseDown }.map(\.clickState) == [1, 2])
         #expect(throws: EventPlanner.PlanError.noMapping) { try EventPlanner.plan(.move(x: 1, y: 1), mapping: nil, held: &held) }
+    }
+
+    /// A click hovers first: the pointer arrives at the target, rests there
+    /// for `hoverDwellMs`, then presses. Once per click line, whatever its
+    /// button or count, and for nothing but a click.
+    @Test func aClickHoversOnItsTargetBeforeItPresses() throws {
+        var held = HeldState()
+        let m = Mapping(shotW: 100, shotH: 100, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 100, heightPt: 100, scale: 1))
+        func plan(_ line: String) throws -> [OSEvent] {
+            try EventPlanner.plan(#require(CommandParser.parse(line, width: 100, height: 100)?.command), mapping: m, held: &held)
+        }
+        #expect((60...120).contains(EventPlanner.hoverDwellMs))
+        let dwell = "sleep(\(EventPlanner.hoverDwellMs)ms)"
+        #expect(try plan("click 10 20").map(\.describe)
+            == ["mouse_move(10.5,20.5)", dwell, "mouse_down(10.5,20.5) left", "mouse_up(10.5,20.5) left"])
+        // One move and one dwell, before the first press only.
+        for line in ["double 10 20", "click 10 20 right x3"] {
+            let evs = try plan(line)
+            #expect(evs.prefix(3).map(\.kind) == [.mouseMove, .sleep, .mouseDown], "\(line)")
+            #expect(evs.filter { $0.kind == .mouseMove }.count == 1 && evs.filter { $0.kind == .sleep }.count == 1, "\(line)")
+            #expect(evs[0].x == evs[2].x && evs[0].y == evs[2].y, "\(line)")
+        }
+        // Nothing else waits: no dwell in a move, a scroll, typing, keys or a held button.
+        for line in ["move 10 20", "scroll 10 20 0 120", #"type "hello""#, "press cmd+a", "hold mouse", "release mouse"] {
+            #expect(try plan(line).allSatisfy { $0.kind != .sleep }, "\(line)")
+        }
+        // A drag keeps its own short pause after the press, and gains none before it.
+        #expect(try plan("drag 0 0 80 0").prefix(3).map(\.kind) == [.mouseMove, .mouseDown, .sleep])
+        // Element commands act through accessibility: nothing is planned, so nothing waits.
+        #expect(try EventPlanner.plan(.pressElement(n: 1), mapping: m, held: &held).isEmpty)
+        #expect(try EventPlanner.plan(.typeElement(n: 1, text: "x"), mapping: m, held: &held).isEmpty)
+    }
+
+    /// `move X Y ms=N`; the same lines and steps as test_act.py
+    /// (`glide_steps`): without ms=, or without knowing where the pointer is,
+    /// a move is one jump.
+    @Test func aTimedMoveGlidesFromWhereThePointerIs() throws {
+        let m = Mapping(shotW: 100, shotH: 100, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 100, heightPt: 100, scale: 1))
+        func glide(_ line: String, from pointer: (x: Double, y: Double)?, held: HeldState = HeldState()) throws -> [OSEvent] {
+            var held = held
+            return try EventPlanner.plan(#require(CommandParser.parse(line, width: 100, height: 100)?.command), mapping: m, held: &held,
+                                         pointer: pointer)
+        }
+        #expect(try glide("move 60 80", from: (10, 20)).map(\.describe) == ["mouse_move(60.5,80.5)"])
+        #expect(try glide("move 60 80 ms=60", from: nil).map(\.describe) == ["mouse_move(60.5,80.5)"])
+        // 60 ms in 12 ms steps: wait, step, wait, step... and arrive at the target itself.
+        let evs = try glide("move 60 80 ms=60", from: (10, 20))
+        #expect(evs.map(\.describe) == [
+            "sleep(12ms)", "mouse_move(20.1,32.1)", "sleep(12ms)", "mouse_move(30.2,44.2)", "sleep(12ms)", "mouse_move(40.3,56.3)",
+            "sleep(12ms)", "mouse_move(50.4,68.4)", "sleep(12ms)", "mouse_move(60.5,80.5)",
+        ])
+        #expect(evs.last?.x == 60.5 && evs.last?.y == 80.5)
+        let short = EventPlanner.glideSteps(from: (0, 0), to: (99, 0), ms: 5)  // too short for a second step
+        #expect(short.points.map(\.x) == [99] && short.points.map(\.y) == [0] && short.pause == 5)
+        let still = EventPlanner.glideSteps(from: (5, 5), to: (5, 5), ms: 100)  // no distance: it only waits
+        #expect(still.points.map(\.x) == [5] && still.points.map(\.y) == [5] && still.pause == 100)
+        let long = EventPlanner.glideSteps(from: (0, 0), to: (99, 0), ms: 10_000)  // never more than 600 steps
+        #expect(long.points.count == 600 && long.pause == 16 && long.points.last?.x == 99 && long.points.last?.y == 0)
+        // With a button held the steps are drags, and held modifiers ride along.
+        var held = HeldState()
+        held.keys = ["shift"]
+        held.button = .right
+        let stroke = try glide("move 60 80 ms=24", from: (10, 20), held: held).filter { $0.kind != .sleep }
+        #expect(stroke.count == 2 && stroke.allSatisfy { $0.kind == .mouseDrag && $0.button == .right && $0.flags == 0x0002_0000 })
     }
 
     @Test func planPressWithHeldModifier() throws {

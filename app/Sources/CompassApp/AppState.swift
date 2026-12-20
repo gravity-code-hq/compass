@@ -241,6 +241,15 @@ final class AppState: ObservableObject {
     var showDisclosure: () -> Void = {}
 
     @Published var autoStartBrain: Bool { didSet { defaults.set(autoStartBrain, forKey: "autoStartBrain") } }
+    /// Standing instructions (Settings > Privacy), kept in the app's settings
+    /// on this Mac. The brain the app starts gets them as COMPASS_INSTRUCTIONS
+    /// and sends them to the planner with every request. Change them with
+    /// `saveInstructions`, which restarts that brain.
+    @Published var instructions: String { didSet { defaults.set(instructions, forKey: "instructions") } }
+    /// The Notes window stays above other apps' windows (its "Keep on top" toggle).
+    @Published var notesOnTop: Bool { didSet { defaults.set(notesOnTop, forKey: "notesOnTop") } }
+    /// The app's own environment, the base of the brain's; replaced in tests.
+    var brainBaseEnvironment = ProcessInfo.processInfo.environment
     /// Settings > Startup: check GitHub for a signed newer release once a day.
     /// Off by default: until it is on, or the user clicks "Check for Updates...",
     /// Compass makes no update request. It only tells; it never downloads by itself.
@@ -265,6 +274,18 @@ final class AppState: ObservableObject {
     @Published var voiceOn: Bool { didSet { defaults.set(voiceOn, forKey: "cloudRepliesEnabled"); speechChanged() } }
     @Published var voiceName: String { didSet { defaults.set(voiceName, forKey: "cloudReplyVoice"); speechChanged() } }
     @Published var voiceRate: Double { didSet { defaults.set(voiceRate, forKey: "voiceRate"); speechChanged() } }
+    /// Settings > Voice: a short sound when push to talk starts listening and
+    /// another when it stops (on by default).
+    @Published var listeningSounds: Bool { didSet { defaults.set(listeningSounds, forKey: "listeningSounds") } }
+    /// Plays the listening sounds. Only the running app installs one (the app
+    /// delegate): tests, `--shot` and `--self-test` have none, so nothing plays.
+    var listeningCues: ListeningCuePlaying?
+    /// Runs the microphone's opening after the start sound; replaced in tests.
+    var scheduleAfterCue: (TimeInterval, DispatchWorkItem) -> Void = { delay, work in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+    /// Set while the start sound plays and the microphone is still closed.
+    private var listenLead: DispatchWorkItem?
 
     /// The Live model's voice plays only with Speak replies on (opt-in, off by
     /// default) and never in a quiet session.
@@ -506,12 +527,15 @@ final class AppState: ObservableObject {
         consent = Disclosure.Consent()
         liveProvider = LiveProviders.forApp(d.string(forKey: "liveProvider"))
         autoStartBrain = d.object(forKey: "autoStartBrain") as? Bool ?? true
+        instructions = d.string(forKey: "instructions") ?? ""
+        notesOnTop = d.object(forKey: "notesOnTop") as? Bool ?? true
         updateDaily = d.bool(forKey: "updateDailyCheck")  // off unless turned on
         voiceLanguage = d.string(forKey: "voiceLanguage") ?? ""
         // Answers are written on screen; speaking them is opt-in (off until turned on).
         voiceOn = d.object(forKey: "cloudRepliesEnabled") as? Bool ?? false
         voiceName = d.string(forKey: "cloudReplyVoice") ?? ""
         voiceRate = d.object(forKey: "voiceRate") as? Double ?? 0.5
+        listeningSounds = d.object(forKey: "listeningSounds") as? Bool ?? true
         pointerTolerance = PointerTolerance(rawValue: d.string(forKey: "pointerTolerance") ?? "") ?? .standard
         tasks = HistoryStore.load()
         // Before the set existed a plain flag was stored. An old `true`
@@ -525,6 +549,15 @@ final class AppState: ObservableObject {
             d.removeObject(forKey: "disclosureAccepted")
         }
         if talkMoved { talkMovedNote = SystemShortcuts.movedNote() }
+        // The stop shortcut's default (⇧⌘.) is given once to a user who has
+        // none; removed afterwards, it stays removed. didSet does not run in
+        // init, so it is saved here.
+        if let stop = StopShortcut.firstDefault(saved: companion.stop, offered: d.bool(forKey: StopShortcut.offeredKey),
+                                                talk: companion.talk, open: companion.open) {
+            companion.stop = stop
+            companion.save(to: d)
+        }
+        d.set(true, forKey: StopShortcut.offeredKey)
         Theme.Buddy.speed = cursorSpeed  // didSet does not run in init
         overlay.drawing.setVisibleToModel(drawingsVisible)
         if !drawingOn { overlay.drawing.store.setPaused(true) }
@@ -592,7 +625,9 @@ final class AppState: ObservableObject {
     }
 
     var disclosureText: String {
-        Disclosure.firstRun(recipients: shownRecipients, memoryOn: companion.memoryEnabled)
+        let text = Disclosure.firstRun(recipients: shownRecipients, memoryOn: companion.memoryEnabled)
+        // Standing instructions leave the Mac too, when there are any.
+        return instructionsSentLine.map { text + " " + $0 } ?? text
     }
 
     /// The app Private mode shares, nil when none is picked.
@@ -784,8 +819,16 @@ final class AppState: ObservableObject {
     lazy var ensureBrain: (String, @escaping (BrainProcess.Outcome) -> Void) -> Void = { [unowned self] url, done in
         let accounts = self.brainAccounts
         let read = self.brainKeys
+        let environment = self.brainEnvironment
+        let brain = self.brain
+        // The brain's environment (with the standing instructions) is set
+        // where the keys are read: on the brain's own queue, just before a
+        // start reads it, so it never changes under a start in progress.
         self.brain.ensure(brainURL: url, providerSpec: self.brainProviderSpec, arguments: self.brainArguments,
-                          keys: { read(accounts) }, done: done)
+                          keys: {
+                              brain.baseEnvironment = environment
+                              return read(accounts)
+                          }, done: done)
     }
 
     /// No session can open (the brain did not start, for example after a
@@ -1185,6 +1228,7 @@ final class AppState: ObservableObject {
         audioGeneration &+= 1
         audioWatch.stop()
         audioWatchLock.unlock()
+        overlay.model.endMicLevel()  // the live meter goes flat with the microphone closed
     }
 
     private func noteAudio(_ gen: Int, at t: TimeInterval) {
@@ -1296,7 +1340,7 @@ final class AppState: ObservableObject {
     /// Push to talk: hold ⌃Space. In Live mode the mic is already open.
     func startListening() {
         session?.stopSpeaking()  // the talk shortcut silences Compass at once
-        guard !listening, !live else { return }
+        guard !listening, !live, listenLead == nil else { return }
         guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
         // A denied microphone records silence: say so instead of showing Listening.
         if let problem = checkReadiness(for: .spoken) {
@@ -1305,6 +1349,27 @@ final class AppState: ObservableObject {
         }
         if session == nil || status != .connected { connect() }
         session?.resumeInput()
+        // The start sound plays first and the microphone opens once it has
+        // ended, so the sound is never in the audio sent for transcription.
+        guard let cue = ListeningCue.cue(.start, soundsOn: listeningSounds, quiet: quietSessions),
+              let player = listeningCues else {
+            openTalkMicrophone()
+            return
+        }
+        player.play(cue)
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.listenLead != nil else { return }
+            self.listenLead = nil
+            // Live turned on, or the consent went away, while the sound played.
+            guard !self.listening, !self.live, self.disclosureAccepted else { return }
+            self.openTalkMicrophone()
+        }
+        listenLead = work
+        scheduleAfterCue(ListeningCue.microphoneLead, work)
+    }
+
+    /// Opens the microphone for push to talk and shows Listening.
+    private func openTalkMicrophone() {
         mic.deviceID = chosenMicrophone
         beginAudioCapture(requiresLive: false)
         do {
@@ -1318,12 +1383,21 @@ final class AppState: ObservableObject {
     }
 
     func stopListening() {
+        // Released while the start sound still played: the microphone never
+        // opened, so nothing was recorded and there is nothing to send.
+        if let lead = listenLead {
+            lead.cancel()
+            listenLead = nil
+            return
+        }
         guard listening, !live else { return }
         mic.stop()
         endAudioCapture()
         listening = false
         session?.endAudio()
         overlay.model.set(state: .thinking)
+        // After the microphone closed, so the stop sound is never recorded.
+        if let cue = ListeningCue.cue(.stop, soundsOn: listeningSounds, quiet: quietSessions) { listeningCues?.play(cue) }
     }
 
     // MARK: - Companion: microphone, answer, memory
@@ -1572,6 +1646,10 @@ final class PermissionsModel: ObservableObject {
             }
         default: break
         }
-        if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") { NSWorkspace.shared.open(u) }
+        if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
+            NSWorkspace.shared.open(u)
+            // A small helper next to the System Settings window says which switch to turn on.
+            PermissionGuideController.shared.show(pane: pane)
+        }
     }
 }

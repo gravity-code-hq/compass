@@ -12,7 +12,6 @@ from compass.live.resolve import match_ax
 from compass.safety.gate import SafetyGate
 
 
-
 def _table(elements):
     return parse_table({"table": "e1", "frame_seq": 1, "frame": [800, 600], "elements": elements})
 

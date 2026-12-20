@@ -161,10 +161,7 @@ def test_kill_switch_stops_run():
 
     async def go():
         async def kill():
-            # Fire once the first click has landed, not after a wall-clock delay. On
-            # Windows the event loop's clock ticks about every 15 ms and it runs any
-            # timer due within one tick straight away, so the provider's 10 ms sleeps
-            # never wait and the whole script streams out well before 0.05 s.
+            # Fire once the first click has landed, not after a wall-clock delay.
             while not backend.posted:
                 await asyncio.sleep(0)
             brain.killswitch.trigger("test")
@@ -422,7 +419,7 @@ def _screen_moves_after_each_action(brain):
     async def execute(cmd, frame):
         res = await run(cmd, frame)
         # The screen moved: a new, changed frame arrives after each action. It
-        # reuses the last frame's time, as a coarse clock (Windows) can: the
+        # reuses the last frame's time, as a coarse clock can: the
         # guard must not depend on timestamps to see the change.
         brain.ring.push(
             Frame(b"\xff\xd8moved" + bytes([brain.ring.seq]), 1280, 831, brain.ring.newest().t, display=DISPLAY)
