@@ -1,18 +1,19 @@
 # On a v* tag: build the downloads whose build scripts are in the tree, then
-# a DRAFT release with them, SHA256SUMS, an SBOM and build provenance
-# attestations. Never publishes: a maintainer reads the draft and publishes it.
+# PUBLISH the release with them, SHA256SUMS, an SBOM and build provenance
+# attestations, marked as the latest. No draft step: when this workflow is
+# green the downloads are live. A tag that is already published is never changed.
 #   Compass-macOS.dmg              scripts/build_dmg.sh, checked by scripts/check_dmg.sh
 #   Compass-linux-x86_64.AppImage  clients/linux/packaging/build-appimage.sh
 #   Compass-windows-x64.msi        clients/windows/packaging/build-msi.ps1 (bundles the
 #                                   pinned python.org embeddable Python, signed by the PSF)
-# The DMG is ad-hoc signed and not notarized until five secrets exist, under the
-# same names Gravity's desktop release uses: APPLE_CERTIFICATE (base64 of the
+# The Mac build is signed and notarized with five secrets, under the same
+# names Gravity's desktop release uses: APPLE_CERTIFICATE (base64 of the
 # Developer ID Application .p12), APPLE_CERTIFICATE_PASSWORD, APPLE_ID,
 # APPLE_PASSWORD (an app-specific password for that Apple ID) and
-# APPLE_TEAM_ID. With all five, the app and the DMG are signed with the
-# hardened runtime, notarized and stapled. Some but not all of them fails the
-# job. MACOS_SIGN_ID is optional: without it the identity is the one Developer
-# ID Application certificate in the .p12.
+# APPLE_TEAM_ID. Because the release is published without review, a missing
+# secret fails the job: an un-notarized Mac build never goes out. MACOS_SIGN_ID
+# is optional: without it the identity is the one Developer ID Application
+# certificate in the .p12.
 name: Release
 
 on:
@@ -63,9 +64,9 @@ jobs:
       HAS_SIGNING: ${{ secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' }}
       HAS_NOTARY: ${{ secrets.APPLE_ID != '' && secrets.APPLE_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
     steps:
-      # A half-configured environment would ship a build that is signed but
-      # blocked by Gatekeeper, or quietly unsigned: refuse it instead.
-      - name: Signing secrets are all set or all absent
+      # This workflow publishes what it builds, so a build that Gatekeeper
+      # would block (unsigned, or signed but not notarized) is refused here.
+      - name: Signing secrets are all set
         env:
           SET_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE != '' }}
           SET_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD != '' }}
@@ -77,10 +78,8 @@ jobs:
           for secret in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
             if [ "$(printenv "SET_$secret")" = true ]; then set="$set $secret"; else missing="$missing $secret"; fi
           done
-          if [ -z "$set" ]; then
-            echo "::notice::no signing secrets in the release environment: the DMG is ad-hoc signed and not notarized"
-          elif [ -n "$missing" ]; then
-            echo "::error::signing secrets are only partly set. Missing:$missing. Set all five or none."
+          if [ -n "$missing" ]; then
+            echo "::error::signing secrets missing:$missing. All five are required: this release is published as soon as it builds."
             exit 1
           else
             echo "signing and notary secrets: all five set"
@@ -152,11 +151,10 @@ jobs:
             --keychain "$kc"
           echo "COMPASS_NOTARY_PROFILE=compass-notary" >> "$GITHUB_ENV"
           echo "COMPASS_NOTARY_KEYCHAIN=$kc" >> "$GITHUB_ENV"
-      - name: Build Compass.dmg (ad-hoc unless signing secrets exist)
+      - name: Build Compass.dmg (signed, notarized and stapled)
         if: steps.has.outputs.dmg == 'true'
         # COMPASS_SIGN_ID and COMPASS_NOTARY_PROFILE come from the two steps
-        # above, which run only with the secrets; without them build_dmg.sh
-        # signs ad hoc.
+        # above. build_dmg.sh fails if Apple or Gatekeeper rejects the result.
         run: scripts/build_dmg.sh
       - name: Mount it and prove the app runs its bundled brain
         if: steps.has.outputs.dmg == 'true'
@@ -261,13 +259,13 @@ jobs:
           retention-days: 7
 
   release:
-    name: draft-release
+    name: release
     needs: [version, dmg, appimage, msi]
     if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
-      contents: write       # the draft release
+      contents: write       # the release
       id-token: write       # provenance signing
       attestations: write   # provenance storage
     steps:
@@ -310,11 +308,14 @@ jobs:
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
         with:
           subject-path: dist/*
-      - name: Draft release (never published here)
+      - name: Publish the release (latest)
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        # Uploads only into a draft: a release that is already published is never changed.
+        # Published here, not left as a draft. `gh release create` uploads the
+        # files before it makes the release public, so it is never live without
+        # them. A draft left by an earlier run is filled and then published. A
+        # release that is already published is never changed.
         # The notes are docs/release-notes/<tag>.md when the tree has it (written
         # for the release), else GitHub's generated list of merged pull requests.
         run: |
@@ -325,7 +326,9 @@ jobs:
             true)
               gh release upload "$TAG" dist/* --clobber
               if [ -f "$notes" ]; then gh release edit "$TAG" --notes-file "$notes"; fi
+              gh release edit "$TAG" --draft=false --latest
               ;;
-            none) gh release create "$TAG" dist/* --draft --verify-tag "${how[@]}" --title "Compass $TAG" ;;
+            none) gh release create "$TAG" dist/* --verify-tag --latest "${how[@]}" --title "Compass $TAG" ;;
             *) echo "::error::$TAG is already published; not uploading"; exit 1 ;;
           esac
+          echo "Published: $(gh release view "$TAG" --json url --jq .url)" >> "$GITHUB_STEP_SUMMARY"
