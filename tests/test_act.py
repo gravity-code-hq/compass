@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from compass.act.events import HeldState, plan_events, release_all
+from compass.act.events import HeldState, drag_steps, plan_events, release_all
 from compass.act.executor import Executor
 from compass.act.interrupt import ESC_KEYCODE, UserInputMonitor
 from compass.act.keys import KEY_CODES, MODIFIER_FLAGS, parse_combo
@@ -12,14 +12,6 @@ from compass.clock import SessionClock
 from compass.commands import parse_line
 from compass.safety.killswitch import KillSwitch
 from compass.types import DisplayGeometry, Frame
-from brain_host import as_brain_host
-
-
-@pytest.fixture(autouse=True)
-def _mac_brain(monkeypatch):
-    # The gates in this file name macOS: the brain reads key names like a Mac
-    # on every runner (tests/conftest.py).
-    as_brain_host(monkeypatch, "macos")
 
 
 RETINA = Mapping(shot_w=1280, shot_h=831, origin_x=0, origin_y=0, width_pt=1512, height_pt=982)
@@ -211,6 +203,35 @@ def test_drag_has_down_moves_up():
     assert kinds.count("mouse_drag") == 8
 
 
+def test_a_drag_goes_through_its_waypoints_and_takes_the_time_it_is_given():
+    """The clients plan the same steps (EventPlan.swift, plan.rs): a plain
+    drag is unchanged, each waypoint is reached exactly, and a timed drag
+    shares its steps between the legs by their length."""
+
+    def drags(line):
+        evs = plan(line)
+        return [e for e in evs if e.kind == "mouse_drag"], sum(e.ms for e in evs if e.kind == "sleep"), evs
+
+    plain, slept, evs = drags("drag 0 0 100 100")
+    assert len(plain) == 8 and slept == 50 + 8 * 12
+    waypoint = plan("move 30 0")[0]
+    path, slept, evs = drags("drag 0 0 30 0 30 40")
+    assert len(path) == 16 and slept == 50 + 16 * 12
+    assert (path[7].x, path[7].y) == (waypoint.x, waypoint.y)  # the waypoint, exactly
+    assert [e.kind for e in evs].count("mouse_down") == 1 and evs[-1].kind == "mouse_up"
+    assert (evs[-1].x, evs[-1].y) == (path[-1].x, path[-1].y)
+
+    timed, slept, _ = drags("drag 0 0 30 0 30 40 ms=600")
+    assert len(timed) == 50 and slept == 50 + 50 * 12  # 600 ms in 12 ms steps: 21 + 29 by length
+    assert (timed[20].x, timed[20].y) == (waypoint.x, waypoint.y)
+    assert drag_steps([(0, 0), (30, 0), (30, 40)], 600) == ([21, 29], 12)
+    assert drag_steps([(0, 0), (30, 0), (30, 40)], None) == ([8, 8], 12)
+    assert drag_steps([(5, 5), (5, 5)], 100) == ([1], 100)  # no distance: one step
+    assert drag_steps([(0, 0), (99, 0)], 5) == ([1], 5)  # too short for a second step
+    assert drag_steps([(0, 0), (99, 0)], 10_000) == ([600], 16)  # never more than 600 steps
+    assert drag_steps([(0, 0), (1, 0), (1000, 0)], 24) == ([1, 2], 8)  # every leg gets a step
+
+
 def test_parse_combo_aliases():
     assert parse_combo("ctrl+alt+del") == ["control", "option", "forwarddelete"]
     assert parse_combo("cmd+nope") is None
@@ -325,3 +346,13 @@ def test_input_monitor_logic():
     assert not ks.stopped
     mon.handle("key_down", ESC_KEYCODE, tagged=False, now=3.2)
     assert ks.stopped and killed == [1]
+
+
+def test_key_descriptions_keep_quartz_codes_and_flags():
+    chord = plan_events(parse_line("press cmd+return"), None, HeldState())
+    assert [e.describe() for e in chord] == [
+        "key_down(cmd=0x37) flags=0x100000",
+        "key_down(return=0x24) flags=0x100000",
+        "key_up(return=0x24) flags=0x100000",
+        "key_up(cmd=0x37)",
+    ]

@@ -4,6 +4,10 @@ One command per line; a line is executed as soon as its newline arrives.
 
     move X Y            click X Y [left|right|middle] [xN]     double X Y
     drag X1 Y1 X2 Y2    scroll X Y DX DY                        type "text"
+    drag X1 Y1 X2 Y2 X3 Y3 ... [ms=N]   (press at the first point, pass through
+                                         each next point in order, let go at the
+                                         last; ms=N is how long the whole drag
+                                         takes)
     press KEY[+KEY]     hold KEY | release KEY                  wait MS
     hold mouse [left|right|middle] | release mouse
     inspect X Y W H     say "short spoken reply"                done "summary"
@@ -94,6 +98,15 @@ POINTER = {"move", "click", "double", "drag", "scroll", "inspect"}
 # that lets go of a held button still runs) and the model goes on next turn.
 MAX_STROKES_PER_TURN = 6
 MAX_STROKE_POINTS = 40
+# One `drag` line: at most this many points (the press, the waypoints and the
+# release), and the longest a timed drag (`ms=N`) may take. Clients parse the
+# same line, so their parsers hold the same two limits.
+MAX_DRAG_POINTS = MAX_STROKE_POINTS
+MAX_DRAG_MS = 10_000
+# ASCII only, spelled out, so every parser reads the same lines: under re.I
+# `s` also matches U+017F, and `\d` (as in _NUM) matches digits of any script.
+_DRAG_MS = re.compile(r"[mM][sS]=([0-9]{1,6})")
+_DRAG_NUM = re.compile(r"-?[0-9]+(?:\.[0-9]+)?")
 # Rectangles of the screenshot: X Y W H.
 RECT_VERBS = {"inspect", "highlight", "copy"}
 # Guide mode shows, it never acts: `point X Y` (point_at), `point #N`
@@ -470,9 +483,35 @@ def parse_line(
         v = _nums(tokens, 4)
         if v is None:
             return bad("drag needs X1 Y1 X2 Y2")
-        if not (in_bounds(v[0], v[1]) and in_bounds(v[2], v[3])):
+        # More points and `ms=N` only when the whole line is that form:
+        # numbers, then at most one ms=N. Anything else after the first four
+        # numbers is ignored, as it always was.
+        ms = None
+        more = tokens[4:]
+        if more and (timed := _DRAG_MS.fullmatch(more[-1])):
+            ms = int(timed.group(1))
+            more = more[:-1]
+            if not 1 <= ms <= MAX_DRAG_MS:
+                return bad(f"drag ms must be 1-{MAX_DRAG_MS}")
+        path = _nums(more, len(more)) if all(_DRAG_NUM.fullmatch(t) for t in more) else None
+        if path is None:
+            if ms is not None:
+                return bad("drag needs X Y pairs before ms=N")
+            path = []
+        elif len(path) % 2:
+            return bad("drag needs X Y pairs: an odd number of coordinates")
+        points = [(v[0], v[1]), (v[2], v[3])] + [(path[i], path[i + 1]) for i in range(0, len(path), 2)]
+        if len(points) > MAX_DRAG_POINTS:
+            return bad(f"drag takes at most {MAX_DRAG_POINTS} points")
+        if not all(in_bounds(x, y) for x, y in points):
             return bad("drag point outside screenshot")
-        return Command("drag", {"x1": v[0], "y1": v[1], "x2": v[2], "y2": v[3]}, raw, index)
+        args: dict[str, Any] = {"x1": v[0], "y1": v[1], "x2": points[-1][0], "y2": points[-1][1]}
+        if len(points) > 2:
+            # The points between the press (x1 y1) and the release (x2 y2).
+            args["via"] = [[x, y] for x, y in points[1:-1]]
+        if ms is not None:
+            args["ms"] = ms
+        return Command("drag", args, raw, index)
 
     if verb == "scroll":
         v = _nums(tokens, 4)
@@ -587,7 +626,9 @@ def format_command(cmd: Command) -> str:
         tail = f" {a['button']}" + (f" x{a['count']}" if a["count"] > 1 else "")
         return f"click {a['x']} {a['y']}{tail}"
     if cmd.verb == "drag":
-        return f"drag {a['x1']} {a['y1']} {a['x2']} {a['y2']}"
+        via = "".join(f" {x} {y}" for x, y in a.get("via", []))
+        timed = f" ms={a['ms']}" if a.get("ms") is not None else ""
+        return f"drag {a['x1']} {a['y1']}{via} {a['x2']} {a['y2']}{timed}"
     if cmd.verb == "scroll":
         return f"scroll {a['x']} {a['y']} {a['dx']} {a['dy']}"
     if cmd.verb in RECT_VERBS:
@@ -617,6 +658,8 @@ def grid_to_frame(cmd: Command, width: int, height: int) -> Parsed:
     for kx, ky in (("x", "y"), ("x1", "y1"), ("x2", "y2")):
         if kx in a:
             a[kx], a[ky] = grid_to_px(a[kx], width), grid_to_px(a[ky], height)
+    if cmd.verb == "drag" and "via" in a:
+        a["via"] = [[grid_to_px(x, width), grid_to_px(y, height)] for x, y in a["via"]]
     if cmd.verb in RECT_VERBS:
         a["w"], a["h"] = grid_len_to_px(a["w"], width), grid_len_to_px(a["h"], height)
     if cmd.verb == "circle":

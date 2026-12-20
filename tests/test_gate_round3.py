@@ -27,7 +27,6 @@ from compass.elements import parse_table
 from compass.providers.fake import FakeProvider
 from compass.safety.gate import SafetyGate
 
-from brain_host import as_brain_host
 from test_elements import client, payload
 from test_server import send
 
@@ -59,7 +58,6 @@ async def replay(
     delay_s=0.0,
     fail_after_refusal=False,
     until_ran=None,
-    platform="macos",
 ):
     """Run a task; the fake planner writes `script` (a list: one entry per
     turn), risk scores 0.1, `focus` is the client's ax_focus before the
@@ -70,8 +68,7 @@ async def replay(
     planner = FakeProvider(script=script, delay_s=delay_s)
     monkeypatch.setattr("compass.server.session.get_provider", lambda *_: planner)
     ran, asked = [], []
-    as_brain_host(monkeypatch, platform)
-    async with client(decider="fake", platform=platform) as (ws, s):
+    async with client(decider="fake") as (ws, s):
         if elements:
             await send(ws, "ax.elements", **payload(*elements))
         if focus is not None:
@@ -175,9 +172,7 @@ def test_typing_into_a_known_field_runs(monkeypatch):
 
 def test_a_tab_inside_typed_text_then_a_space_asks():
     t = parse_table(payload(SEARCH))
-    v = asyncio.run(
-        SafetyGate(FakeDecider({"risk": 0}), platform="macos").check(parse_line('type #3 "Bob\\t x"', elements=t))
-    )
+    v = asyncio.run(SafetyGate(FakeDecider({"risk": 0})).check(parse_line('type #3 "Bob\\t x"', elements=t)))
     assert v.action == "confirm" and v.reason == "the focused element is unknown"
 
 
@@ -187,22 +182,20 @@ def test_a_tab_inside_typed_text_then_a_space_asks():
 )
 def test_every_line_break_in_typed_text_asks(brk):
     cmd = Command("type", {"text": f"hi{brk}"}, 'type "hi"', 0)
-    v = asyncio.run(SafetyGate(FakeDecider({"risk": 0}), platform="macos").check(cmd))
+    v = asyncio.run(SafetyGate(FakeDecider({"risk": 0})).check(cmd))
     assert v.action == "confirm" and v.reason == "multiline text presses Return", repr(brk)
 
 
 # ------------------------------------------------ F6: typing under held modifiers
 @pytest.mark.parametrize(
-    "platform, script",
+    "script",
     [
-        ("macos", 'hold cmd\nhold shift\ntype "d"\nrelease all\ndone "sent"\n'),
-        ("macos", 'hold cmd\ntype "x\\n"\nrelease all\ndone "sent"\n'),
-        ("windows", 'hold alt\ntype "s"\nrelease all\ndone "sent"\n'),
-        ("windows", 'hold ctrl\ntype "x\\n"\nrelease all\ndone "sent"\n'),
+        'hold cmd\nhold shift\ntype "d"\nrelease all\ndone "sent"\n',
+        'hold cmd\ntype "x\\n"\nrelease all\ndone "sent"\n',
     ],
 )
-def test_typing_under_held_modifiers_is_a_chord(monkeypatch, platform, script):
-    ran, asked = run(monkeypatch, [SEARCH], [script], focus=FIELD, platform=platform)
+def test_typing_under_held_modifiers_is_a_chord(monkeypatch, script):
+    ran, asked = run(monkeypatch, [SEARCH], [script], focus=FIELD)
     assert len(asked) == 1 and asked[0].startswith("type ")
     assert not any(x.startswith("type ") for x in ran)
 
@@ -274,7 +267,7 @@ def test_a_report_read_after_the_last_focus_move_counts(monkeypatch):
 )
 def test_disguised_risk_words_still_ask(name):
     t = parse_table(payload(el(7, "AXButton", name, 2, 2)))
-    v = asyncio.run(SafetyGate(FakeDecider({"risk": 0}), platform="macos").check(parse_line("press #7", elements=t)))
+    v = asyncio.run(SafetyGate(FakeDecider({"risk": 0})).check(parse_line("press #7", elements=t)))
     assert v.action == "confirm", name
     assert risky(name), name
 

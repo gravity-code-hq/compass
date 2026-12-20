@@ -19,7 +19,6 @@ from compass.config import Config
 from compass.safety.gate import SafetyGate
 from compass.server import Hub
 from compass.server.session import HEADER
-from brain_host import as_brain_host
 from ws_test_server import APP_OWNER_TOKEN, owner_fields, socket_dir, ws_connection
 
 
@@ -81,7 +80,7 @@ from ws_test_server import APP_OWNER_TOKEN, owner_fields, socket_dir, ws_connect
     ],
 )
 def test_grammar_matches(text, kind, extra):
-    m = instant.match(text, platform="macos")  # cmd zoom; ctrl off macOS (test_platform.py)
+    m = instant.match(text)
     assert m is not None and m.kind == kind
     for k, v in extra.items():
         assert getattr(m, k) == v
@@ -179,7 +178,7 @@ def test_a_page_is_most_of_the_frame_height_and_another_page_repeats_it():
 def test_plan_lines_parse_and_pass_through_the_gate():
     lines = []
     for text in ["scroll down", "next tab", "zoom in", "press cmd+t", "type hi", "open Safari"]:
-        lines += instant.plan(instant.match(text, platform="macos"), 640, 400)
+        lines += instant.plan(instant.match(text), 640, 400)
     assert lines == [
         "scroll 320 200 0 360",
         "press control+tab",
@@ -203,21 +202,18 @@ def test_plan_lines_parse_and_pass_through_the_gate():
     assert instant.plan(instant.match("scroll up"), 640, 400, (5, 6)) == ["scroll 5 6 0 -360"]
 
 
-@pytest.mark.parametrize("platform", ["macos", "windows"])
-def test_open_is_a_gated_command(monkeypatch, platform):
-    # The client's own platform, with its brain on the same machine.
-    as_brain_host(monkeypatch, platform)
-    gate = SafetyGate(platform=platform)
+def test_open_is_a_gated_command():
+    gate = SafetyGate(platform="macos")
     cmd = parse_line('open "Safari"')
     assert isinstance(cmd, Command) and cmd.verb == "open" and cmd.args["text"] == "Safari"
     assert isinstance(parse_line('open ""'), Rejected)
     assert gate.needs_risk_check(cmd)
     # Scrolls and the tab and zoom combos are navigation: no risk call.
     for text in ["scroll down", "next tab", "previous tab", "zoom in", "zoom out"]:
-        line = instant.plan(instant.match(text, platform=platform), 640, 400)[0]
+        line = instant.plan(instant.match(text), 640, 400)[0]
         assert not gate.needs_risk_check(parse_line(line, width=640, height=400)), line
     # Dangerous text typed instantly is still denied by the gate's rules.
-    typed = instant.plan(instant.match('type "sudo rm -rf /"', platform=platform), 10, 10)[0]
+    typed = instant.plan(instant.match('type "sudo rm -rf /"'), 10, 10)[0]
     assert asyncio.run(gate.check(parse_line(typed))).action == "deny"
 
 
@@ -256,30 +252,16 @@ async def until(ws, kind, **fields):
 
 
 class NoNetwork:
-    """Fails and counts any attempt to reach the network (unix sockets pass).
-
-    On Windows only, a connection to a socket this process listens on passes
-    too: it never leaves the process, asyncio builds its self-pipe that way
-    there, and the test server listens on loopback TCP (ws_test_server).
-    The Windows proactor connects with ConnectEx, not socket.connect, so there
-    an asyncio connection to an IP literal is not seen by this guard."""
+    """Fails and counts any attempt to reach the network (unix sockets pass)."""
 
     def __init__(self, monkeypatch):
         self.calls = []
         real_connect = socket.socket.connect
         real_connect_ex = socket.socket.connect_ex
-        real_listen = socket.socket.listen
-        listening = set()
         me = self
 
-        def listen(sock, *args):
-            result = real_listen(sock, *args)
-            if sock.family in (socket.AF_INET, socket.AF_INET6):
-                listening.add(sock.getsockname()[:2])
-            return result
-
         def leaves_process(sock, address):
-            return sock.family in (socket.AF_INET, socket.AF_INET6) and tuple(address[:2]) not in listening
+            return sock.family in (socket.AF_INET, socket.AF_INET6)
 
         def connect(sock, address):
             if leaves_process(sock, address):
@@ -301,8 +283,6 @@ class NoNetwork:
             me.calls.append(("model", args[:1]))
             raise AssertionError("a model was built")
 
-        if sys.platform == "win32":
-            monkeypatch.setattr(socket.socket, "listen", listen)
         monkeypatch.setattr(socket.socket, "connect", connect)
         monkeypatch.setattr(socket.socket, "connect_ex", connect_ex)
         monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
@@ -350,20 +330,13 @@ async def ack(ws, c, ok=True, error=None):
     await send(ws, "computer.command.results", results=[r])
 
 
-@pytest.mark.parametrize("platform", ["win32", "darwin"])
-def test_no_network_passes_only_this_process_listeners_and_only_on_windows(monkeypatch, platform):
-    monkeypatch.setattr(sys, "platform", platform)
+def test_no_network_blocks_loopback_too(monkeypatch):
     net = NoNetwork(monkeypatch)
     with socket.socket() as server:
         server.bind(("127.0.0.1", 0))
         server.listen()
         own = server.getsockname()
-        blocked = [("127.0.0.1", 9), ("127.0.0.2", own[1])]  # a local model server; same port, other host
-        if platform == "win32":
-            with socket.socket() as inside:
-                inside.connect(own)
-        else:
-            blocked.insert(0, own)  # macOS and Linux stay as strict as before
+        blocked = [own, ("127.0.0.1", 9), ("127.0.0.2", own[1])]  # a local model server; same port, other host
         for address in blocked:
             with socket.socket() as outside, pytest.raises(AssertionError, match="network call"):
                 outside.connect(address)
@@ -591,7 +564,6 @@ def test_unmatched_text_still_goes_to_the_model(monkeypatch):
 def test_open_refusals_stay_instant_and_never_call_planner(
     monkeypatch, request_text, expected_line, refusal, expected_err
 ):
-    as_brain_host(monkeypatch, "macos")
     net = NoNetwork(monkeypatch)
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
 

@@ -207,6 +207,7 @@ public final class ClientSession {
         speakLive = config.speakLive
         self.overlay = overlay
         executor = Executor(mode: config.mode, targetApp: config.targetApp, clock: clock)
+        if Thread.isMainThread { UserApp.shared.start() }  // whose selection a typed request carries
         executor.restrictClicksToTarget = config.captureMode.restrictsClicks(targetApp: config.targetApp)
         simulation.targetApp = config.targetApp  // element commands check the target even in dry-run
         connection = BrainConnection(url: config.brainURL)
@@ -505,7 +506,20 @@ public final class ClientSession {
     /// model task: the title may be model text, so it is never remembered.
     public func sendText(_ text: String, replay: Bool = false) {
         resumeInput()
-        send(EventType.inputTextAppend, InputTextAppend(text: text, replay: replay ? true : nil))
+        // A replay is not the user asking now: what is selected is not its subject.
+        send(EventType.inputTextAppend, InputTextAppend(text: text, replay: replay ? true : nil, selection: replay ? nil : requestSelection()))
+    }
+
+    /// Tests replace this; the app reads the selection through Accessibility.
+    var readSelection: (() -> String?)?
+
+    /// The text the user has selected as they ask, so "fix this" has a
+    /// subject. Only from the app AX may read: the target in Private mode,
+    /// else the app the user is working in (never Compass itself).
+    func requestSelection() -> String? {
+        if let readSelection { return SelectedText.wire(readSelection(), secure: false) }
+        let app = config.targetApp != nil ? AXSearch.app(target: config.targetApp, bound: capturer?.bound) : UserApp.shared.current
+        return SelectedText.read(of: app)
     }
 
     public func sendAudio(_ chunk: Data, seq: UInt32) {
@@ -518,7 +532,8 @@ public final class ClientSession {
     /// carries none: the pointer is then on the popover, not on the app.
     public func endAudio() {
         let p = Displays.pointer
-        send(EventType.inputAudioEnd, ["pointer": ClientState.Point(x: Double(p.x).rounded(), y: Double(p.y).rounded())])
+        send(EventType.inputAudioEnd, InputAudioEnd(pointer: .init(x: Double(p.x).rounded(), y: Double(p.y).rounded()),
+                                                    selection: requestSelection()))
     }
 
     public func taskAction(_ type: String, id: String) { send(type, ["task_id": id]) }
@@ -1298,6 +1313,7 @@ public final class ClientSession {
         inFlight = nil
         busy = false
         generation = UUID()
+        executor.interrupt()  // a drag in progress stops at its next step, so the wait below is short
         let released = work.sync {
             simulation.releaseAll()
             return executor.releaseAll()

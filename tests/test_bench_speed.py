@@ -13,7 +13,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from coarse_clock import as_windows_clock
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "bench_speed.py"
@@ -118,15 +117,12 @@ def test_table_reports_p50_p95_and_success(bench):
     assert row == "| answer | 510 / 519 | 810 / 819 | - | - | 2000 / 2000 | 2500 / 2590 | 1.0 | 2.5 | 1/2 |"
 
 
-@pytest.mark.parametrize("clock", ["fine", "windows"])
-def test_trace_runs_offline_through_the_real_wire(bench, tmp_path, monkeypatch, clock):
+def test_trace_runs_offline_through_the_real_wire(bench, tmp_path, monkeypatch):
     """One run per scenario, fast stand-in latencies: every clock is measured
     from the end of speech and in order; the instant scroll needs no planner.
     "In order" allows equal readings: the first feedback can come within the
     same millisecond, or the same 15.6 ms Windows clock tick, as the endpoint
     (the Windows runner read endpoint 548 ms and feedback 548 ms)."""
-    if clock == "windows":
-        as_windows_clock(monkeypatch)
     # The bench drops API keys and sets the fake provider's timings for its
     # process: give it a copy so the rest of the suite sees the old values.
     monkeypatch.setattr(os, "environ", os.environ.copy())

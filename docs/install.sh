@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install Compass, the open-source voice and screen agent, in one line:
+# Install Compass, the open-source voice and screen agent for Mac, in one line:
 #
 #   curl -fsSL https://compass.gravitycodehq.com/install.sh | sh
 #
@@ -7,23 +7,20 @@
 # https://github.com/gravity-code-hq/compass, checks it against SHA256SUMS from the same release, copies
 # Compass.app to /Applications (or ~/Applications when /Applications is not
 # writable), clears the download quarantine flag on that app only, and opens it.
-# Linux: puts the AppImage in ~/.local/bin/compass after the same check.
-# Windows: prints the MSI link.
+# Compass is a Mac app: on any other system the script stops and installs nothing.
 #
 # A checksum that is missing or does not match stops the script before
 # anything is mounted or installed. It never uses sudo.
 #
 # Optional settings (environment):
-#   COMPASS_INSTALL_DIR   where Compass.app (macOS) or compass (Linux) goes
+#   COMPASS_INSTALL_DIR   where Compass.app goes
 #   COMPASS_NO_OPEN=1     do not open the app when done
 #   COMPASS_RELEASE_URL   fetch release files from here instead (mirrors, tests)
-#   COMPASS_OS, COMPASS_ARCH   override uname (tests)
+#   COMPASS_OS            override uname -s (tests)
 set -eu
 
 REPO='gravity-code-hq/compass'
 DMG_NAME=Compass-macOS.dmg
-APPIMAGE_NAME=Compass-linux-x86_64.AppImage
-MSI_NAME=Compass-windows-x64.msi
 SUMS_NAME=SHA256SUMS
 
 TMP=""
@@ -141,42 +138,17 @@ install_macos() {
   fi
 }
 
-install_linux() {
-  arch=${COMPASS_ARCH:-$(uname -m)}
-  case "$arch" in
-    x86_64 | amd64) ;;
-    *) fail "the Linux build is for x86_64; this machine is $arch" ;;
-  esac
-  DEST=${COMPASS_INSTALL_DIR:-"$HOME/.local/bin"}
-
-  download_checked "$APPIMAGE_NAME"
-
-  mkdir -p "$DEST" || fail "cannot create $DEST"
-  chmod 755 "$TMP/$APPIMAGE_NAME"
-  mv "$TMP/$APPIMAGE_NAME" "$DEST/compass" || fail "could not write $DEST/compass"
-  say "Installed $DEST/compass"
-  case ":$PATH:" in
-    *":$DEST:"*) say "Run: compass" ;;
-    *) say "Run: $DEST/compass (or add $DEST to your PATH)" ;;
-  esac
-}
-
 main() {
   trap cleanup EXIT
   trap 'exit 130' INT TERM
-  command -v curl >/dev/null 2>&1 || fail "curl not found"
-  release_base
   os=${COMPASS_OS:-$(uname -s)}
   case "$os" in
-    Darwin | darwin) install_macos ;;
-    Linux | linux) install_linux ;;
-    MINGW* | MSYS* | CYGWIN* | Windows* | windows)
-      say "On Windows, download and run the installer:"
-      say "  $BASE/$MSI_NAME"
-      say "Check it against $BASE/$SUMS_NAME"
-      ;;
-    *) fail "no Compass build for $os" ;;
+    Darwin | darwin) ;;
+    *) fail "Compass is a Mac app (macOS 14 or later, Apple silicon)." ;;
   esac
+  command -v curl >/dev/null 2>&1 || fail "curl not found"
+  release_base
+  install_macos
 }
 
 # Everything runs from here, so a download cut short by the network runs nothing.

@@ -60,6 +60,39 @@ import Testing
         ])
     }
 
+    /// The same steps as `drag_steps` in act/events.py: a plain drag is
+    /// unchanged, a path reaches every waypoint, a timed drag keeps one speed.
+    @Test func dragPlansItsPathAndTime() throws {
+        var held = HeldState()
+        let m = Mapping(shotW: 100, shotH: 100, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 100, heightPt: 100, scale: 1))
+        func plan(_ line: String) throws -> [OSEvent] {
+            try EventPlanner.plan(#require(CommandParser.parse(line, width: 100, height: 100)?.command), mapping: m, held: &held)
+        }
+        func drags(_ evs: [OSEvent]) -> [OSEvent] { evs.filter { $0.kind == .mouseDrag } }
+        func slept(_ evs: [OSEvent]) -> Int { evs.filter { $0.kind == .sleep }.map(\.ms).reduce(0, +) }
+
+        let plain = try plan("drag 0 0 80 0")
+        #expect(plain.map(\.kind).prefix(3) == [.mouseMove, .mouseDown, .sleep])
+        #expect(drags(plain).count == 8 && slept(plain) == 50 + 8 * 12)
+        #expect(plain.last?.kind == .mouseUp && plain.last?.x == 80.5 && plain.last?.y == 0.5)
+
+        let path = try plan("drag 0 0 30 0 30 40")
+        #expect(drags(path).count == 16 && slept(path) == 50 + 16 * 12)
+        #expect(drags(path)[7].x == 30.5 && drags(path)[7].y == 0.5)  // the waypoint, exactly
+        #expect(path.last?.x == 30.5 && path.last?.y == 40.5)
+
+        // 600 ms: 50 steps, shared 3:4 between legs of 30 and 40 points.
+        let timed = try plan("drag 0 0 30 0 30 40 ms=600")
+        #expect(drags(timed).count == 50 && slept(timed) == 50 + 50 * 12)
+        #expect(drags(timed)[20].x == 30.5 && drags(timed)[20].y == 0.5)
+        #expect(EventPlanner.dragSteps([(0, 0), (30, 0), (30, 40)], ms: 600).steps == [21, 29])
+
+        #expect(drags(try plan("drag 5 5 5 5 ms=100")).count == 1)  // no distance: one step
+        #expect(drags(try plan("drag 0 0 99 0 ms=5")).count == 1)  // too short for a second step
+        let long = try plan("drag 0 0 99 0 ms=10000")
+        #expect(drags(long).count == 600 && slept(long) == 50 + 600 * 16)  // capped at 600 steps
+    }
+
     @Test func holdMouseMakesMoveADrag() throws {
         var held = HeldState()
         let m = Mapping(shotW: 100, shotH: 100, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 100, heightPt: 100, scale: 1))

@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import re
 import subprocess
-import sys
 import time
 from typing import Callable, Protocol
 
@@ -141,5 +140,5 @@ def bring_to_front(
     return None
 
 
-def make_front_app() -> FrontApp | None:
-    return MacFrontApp() if sys.platform == "darwin" else None
+def make_front_app() -> FrontApp:
+    return MacFrontApp()

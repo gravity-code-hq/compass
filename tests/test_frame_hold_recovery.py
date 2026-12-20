@@ -8,7 +8,6 @@ import json
 
 import pytest
 
-from brain_host import as_brain_host
 from compass.providers.fake import FakeProvider
 from compass.safety import acting
 from compass.server.dispatch import SessionBrain
@@ -141,7 +140,6 @@ def test_a_hold_during_the_last_label_invalidates_that_commands_frame(monkeypatc
 
 
 def test_approving_a_confirmation_after_a_hold_does_not_send_the_action(monkeypatch):
-    as_brain_host(monkeypatch, "macos")
 
     async def run():
         async with client("background", target_app="FixtureApp") as (ws, s):

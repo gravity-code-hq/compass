@@ -120,6 +120,8 @@ extension String {
 public enum WireLimits {
     /// `memory.set` text (MAX_MEMORY_CHARS in server/session.py).
     public static let memoryChars = 2_000
+    /// `selection` on a request (MAX_SELECTION_CHARS in server/session.py).
+    public static let selectionChars = 4_000
     /// `answer.insert` text and one `type` line (MAX_TYPE_CHARS in commands.py).
     public static let typeChars = CommandParser.maxTypeChars
 }

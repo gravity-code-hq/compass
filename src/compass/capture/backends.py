@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-import sys
 import threading
 import time
 
@@ -116,8 +115,7 @@ class MSSBackend:
     def __init__(self) -> None:
         import mss
 
-        # mss objects are thread-affine on Windows (capture runs on the
-        # Capturer thread), so create one per grab instead of sharing it.
+        # One mss object per grab: capture runs on the Capturer thread.
         self._mss = mss.MSS
 
     def grab(self, display: DisplayGeometry, max_edge: int) -> Image.Image:
@@ -140,13 +138,6 @@ class MSSBackend:
 
 def make_backend(prefer: str = "auto", exclude_bundle_ids: list[str] | None = None):
     errors = []
-    if sys.platform == "win32":
-        if exclude_bundle_ids:
-            raise CaptureError("--exclude-app requires macOS. Windows captures the entire selected display.")
-        if prefer in ("sck", "screencapturekit"):
-            raise CaptureError("sck is macOS-only; use --capture-backend mss on Windows")
-        if prefer == "auto":
-            prefer = "mss"
     if prefer in ("auto", "sck", "screencapturekit"):
         try:
             return SCKBackend(exclude_bundle_ids)

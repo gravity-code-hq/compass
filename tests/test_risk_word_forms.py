@@ -23,14 +23,6 @@ from compass.elements import parse_table
 from compass.safety.gate import SafetyGate
 
 from test_elements import payload
-from brain_host import as_brain_host
-
-
-@pytest.fixture(autouse=True)
-def _mac_brain(monkeypatch):
-    # The gates in this file name macOS: the brain reads key names like a Mac
-    # on every runner (tests/conftest.py).
-    as_brain_host(monkeypatch, "macos")
 
 
 def offline_score(text: str) -> float:

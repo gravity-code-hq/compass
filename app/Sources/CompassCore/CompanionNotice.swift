@@ -63,6 +63,11 @@ public struct CompanionNotice: Equatable, Sendable {
             short = "I could not hear that"
         case "capture_start":
             short = "Screen capture stopped"
+        case "queue":
+            // The brain's queue (server/queue.py): full, a phrase that names
+            // nothing waiting, or a waiting request that could not start.
+            short = lower.contains("already waiting") ? "The queue is full"
+                : lower.contains("did not start") ? "A queued request did not start" : "No queued request matches that"
         default:
             short = modelProblem(lower)?.short ?? "That did not work"
         }
@@ -93,7 +98,7 @@ public struct CompanionNotice: Equatable, Sendable {
     /// already did (it leads its message with the step).
     static func withNextStep(_ full: String, code: String) -> String {
         let named = ["timeout", "stuck", "max_turns", "unverified", "instant", "insert", "agent_acting", "acting_lock",
-                     "audio", "audio_busy", "audio_empty", "capture_start"]
+                     "audio", "audio_busy", "audio_empty", "capture_start", "queue"]
         guard !named.contains(code), let step = modelProblem(full.lowercased())?.step else { return full }
         let known = [keyStep, quotaStep, slowStep, networkStep, "Re-enter the key", "Wait a minute",
                      "Try again in a minute", "Check your connection"]
@@ -113,6 +118,9 @@ public struct CompanionNotice: Equatable, Sendable {
     }
 
     /// Back after a lost connection.
+    /// A request sent while a task runs: it waits its turn (the brain's queue).
+    public static let queued = "Queued. It runs when this task is done."
+
     public static let reconnected = CompanionNotice(
         short: "Back online",
         full: "Compass is connected to the brain again. A task that was running when the connection dropped was stopped; ask again to run it.")

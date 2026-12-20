@@ -1,4 +1,4 @@
-"""scripts/ci/release_files.py: only installers, the cask, the SBOM and
+"""scripts/ci/release_files.py: only the DMG, the cask, the SBOM and
 SHA256SUMS reach a release, and release.yml checks dist/ before uploading it."""
 
 from __future__ import annotations
@@ -28,8 +28,6 @@ def make(dist: Path, names: list[str], sums: dict[str, str] | None = None) -> Pa
 
 RELEASE = [
     "Compass-macOS.dmg",
-    "Compass-linux-x86_64.AppImage",
-    "Compass-windows-x64.msi",
     "compass-sbom.spdx.json",
 ]
 
@@ -41,7 +39,7 @@ def test_the_expected_release_passes(tmp_path, capsys):
     assert "release files: ok" in capsys.readouterr().out
 
 
-def test_one_installer_is_enough(tmp_path):
+def test_the_dmg_alone_is_enough(tmp_path):
     assert release_files.problems(make(tmp_path / "dist", ["Compass-macOS.dmg"])) == []
 
 
@@ -65,8 +63,8 @@ def test_no_installer_fails(tmp_path):
 def test_sha256sums_must_match_the_files_exactly(tmp_path):
     good = {n: hashlib.sha256(n.encode()).hexdigest() for n in RELEASE}
     missing = dict(good)
-    del missing["Compass-windows-x64.msi"]
-    assert "SHA256SUMS does not list Compass-windows-x64.msi" in release_files.problems(
+    del missing["compass-sbom.spdx.json"]
+    assert "SHA256SUMS does not list compass-sbom.spdx.json" in release_files.problems(
         make(tmp_path / "a", RELEASE, missing)
     )
     wrong = dict(good, **{"Compass-macOS.dmg": "0" * 64})

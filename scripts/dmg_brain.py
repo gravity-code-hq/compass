@@ -7,12 +7,11 @@ and tested on its own:
     python3 scripts/dmg_brain.py stage  --app APP --cache DIR  runtime + pinned brain into APP/Contents/Resources/brain
     python3 scripts/dmg_brain.py sign   --app APP [--identity ID]  sign the brain inside out, then the app
     python3 scripts/dmg_brain.py plan                          which release steps the environment allows
-    python3 scripts/dmg_brain.py lock                          regenerate scripts/brain-lock.txt and
-                                                               scripts/brain-lock-windows.txt (needs uv)
+    python3 scripts/dmg_brain.py lock                          regenerate scripts/brain-lock.txt (needs uv)
     python3 scripts/dmg_brain.py leaks  --app APP              fail if the build root or home folder is inside APP
-    python  scripts/dmg_brain.py check-lock   --target windows  the Windows lock matches the pins (build-msi.ps1)
-    python  scripts/dmg_brain.py check-report --target windows --report FILE
-                                                               pip installed exact pins only (build-msi.ps1)
+    python3 scripts/dmg_brain.py check-lock   --target macos   the lock matches the pins
+    python3 scripts/dmg_brain.py check-report --target macos --report FILE
+                                                               pip installed exact pins only
 
 The runtime is a relocatable CPython from python-build-standalone, pinned by
 exact release, version and SHA-256 below. The brain's dependencies are the
@@ -53,10 +52,6 @@ RUNTIME_URL = (
 )
 
 LOCK = ROOT / "scripts" / "brain-lock.txt"  # every wheel the brain installs, by SHA-256
-# The Windows MSI's brain (clients/windows/packaging/build-msi.ps1): base
-# dependencies only, for the python.org embeddable Python's minor version.
-WINDOWS_LOCK = ROOT / "scripts" / "brain-lock-windows.txt"
-WINDOWS_PY_MINOR = "3.13"
 INDEX_URL = "https://pypi.org/simple"
 BRAIN_DIR = "Contents/Resources/brain"  # inside Compass.app
 PY_REL = "python/bin/python3"  # inside BRAIN_DIR; BrainLaunch.swift uses the same path
@@ -230,11 +225,10 @@ def check_lock(lock: dict[str, tuple[str, list[str]]], pins: dict[str, str], nam
         )
 
 
-# Each hash lock: file, uv's --python-platform, sys.platform for the markers,
+# The hash lock: file, uv's --python-platform, sys.platform for the markers,
 # and the Python minor version it installs into.
 TARGETS = {
     "macos": (LOCK, "aarch64-apple-darwin", "darwin", PY_MINOR),
-    "windows": (WINDOWS_LOCK, "x86_64-pc-windows-msvc", "win32", WINDOWS_PY_MINOR),
 }
 
 
@@ -256,9 +250,8 @@ def check_target_lock(target: str, root: Path = ROOT) -> dict[str, str]:
 
 
 def write_lock(root: Path = ROOT, target: str = "macos") -> None:
-    """Regenerate a hash lock (scripts/brain-lock.txt for the DMG,
-    scripts/brain-lock-windows.txt for the MSI) from pyproject.toml's exact pins
-    with uv (hashes from PyPI only, no config files, no resolution of extra deps)."""
+    """Regenerate the hash lock (scripts/brain-lock.txt, for the DMG) from
+    pyproject.toml's exact pins with uv (hashes from PyPI only, no config files, no resolution of extra deps)."""
     lock_path, uv_platform, _, minor = TARGETS[target]
     lock_file = root / lock_path.relative_to(ROOT)
     pins = target_pins(target, root)

@@ -5,14 +5,12 @@ never reaches the client."""
 import asyncio
 import json
 
-from brain_host import as_brain_host
 from test_server import ack, client, send
 
 from compass.providers.fake import FakeProvider
 
 
 def planner(monkeypatch, *lines):
-    as_brain_host(monkeypatch, "macos")
 
     class Planner(FakeProvider):
         async def stream(self, *a, **kw):
@@ -27,7 +25,7 @@ async def run_task(mode="dry-run", approve=True, stop_when=None):
     answered with `approve`, until the task ends (or, after a declined
     confirmation, half a second later, then Stop)."""
     seen = []
-    async with client(mode, platform="macos") as (ws, s):
+    async with client(mode) as (ws, s):
         await send(ws, "input.text.append", text="do the task")
         declined_at = None
         loop = asyncio.get_running_loop()
@@ -105,7 +103,6 @@ def withdrawn(seen):
 
 def turns(monkeypatch, *replies):
     """A planner that writes `replies[i]` on turn i, then only `done`."""
-    as_brain_host(monkeypatch, "macos")
     calls = []
 
     class Planner(FakeProvider):

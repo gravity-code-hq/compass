@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Compass: the open-source alternative to OpenAI Skydive</title>
-<meta name="description" content="Compass is a free, open-source (MIT) alternative to OpenAI Skydive for Mac, Windows and Linux. Talk to your computer and it sees the screen and clicks, types and scrolls in your apps, with any model: OpenAI, Anthropic, Gemini, OpenRouter or a local model.">
+<meta name="description" content="Compass is a free, open-source (MIT) alternative to OpenAI Skydive for Mac. Talk to your computer and it sees the screen and clicks, types and scrolls in your apps, with any model: OpenAI, Anthropic, Gemini, OpenRouter or a local model.">
 <link rel="canonical" href="https://compass.gravitycodehq.com/">
 <meta name="robots" content="index, follow">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Compass">
 <meta property="og:title" content="Compass: the open-source alternative to OpenAI Skydive">
-<meta property="og:description" content="Talk to your computer. Compass sees the screen and acts in your apps. Free, MIT, any model, on Mac, Windows and Linux.">
+<meta property="og:description" content="Talk to your computer. Compass sees the screen and acts in your apps. Free, MIT, any model, on Mac.">
 <meta property="og:url" content="https://compass.gravitycodehq.com/">
 <meta property="og:image" content="https://compass.gravitycodehq.com/og.png">
 <meta property="og:image:width" content="1200">
@@ -27,18 +27,18 @@
       "@type": "SoftwareApplication",
       "@id": "https://compass.gravitycodehq.com/#app",
       "name": "Compass",
-      "description": "Open-source alternative to OpenAI Skydive for Mac, Windows and Linux. You talk to your computer and it sees the screen and acts (clicks, types, scrolls) in your apps. Works with OpenAI, Anthropic, Google Gemini, OpenRouter or a local model (Ollama, LM Studio).",
+      "description": "Open-source alternative to OpenAI Skydive for Mac. You talk to your computer and it sees the screen and acts (clicks, types, scrolls) in your apps. Works with OpenAI, Anthropic, Google Gemini, OpenRouter or a local model (Ollama, LM Studio).",
       "url": "https://compass.gravitycodehq.com/",
       "sameAs": ["https://github.com/gravity-code-hq/compass"],
       "downloadUrl": "https://github.com/gravity-code-hq/compass/releases/tag/v0.4.0",
       "softwareVersion": "0.4.0",
       "applicationCategory": "UtilitiesApplication",
-      "operatingSystem": "macOS 14 or later (Apple silicon), Windows x64 (preview), Linux x86_64 (preview)",
+      "operatingSystem": "macOS 14 or later (Apple silicon)",
       "license": "https://opensource.org/licenses/MIT",
       "isAccessibleForFree": true,
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
       "featureList": [
-        "Downloads for Mac, Windows and Linux (Windows and Linux in preview)",
+        "Mac app (macOS 14 or later, Apple silicon), signed and notarized",
         "Voice and text control of your computer",
         "Full-duplex Live voice (opt-in): talk over it and it stops, say stop and the work stops",
         "Picks the best working model from its public benchmark on first launch",
@@ -48,7 +48,6 @@
         "Background mode: acts inside an app without moving your mouse pointer",
         "MCP server so Claude Code, Codex and Cursor can drive it",
         "Confirmation before sending messages, deleting, buying or paying, enforced in code on your computer",
-        "On Windows and Linux, nothing is captured or sent before you agree",
         "Press Esc twice to stop everything",
         "No telemetry"
       ],
@@ -84,12 +83,12 @@
 <main>
   <section class="hero wrap">
     <h1>The open-source alternative to OpenAI Skydive</h1>
-    <p class="lede">Talk to your computer. Compass sees the screen and clicks, types and scrolls in your apps, with any model you choose. Free and open source (MIT), on Mac, Windows and Linux.</p>
+    <p class="lede">Talk to your computer. Compass sees the screen and clicks, types and scrolls in your apps, with any model you choose. Free and open source (MIT), on Mac.</p>
     <a class="btn" href="https://github.com/gravity-code-hq/compass/releases/latest/download/Compass-macOS.dmg">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5v11.5M6.5 10l5.5 5.5 5.5-5.5M4.5 20.5h15"/></svg>
       Download for Mac
     </a>
-    <p class="dl-note">macOS 14 or later, Apple silicon. <a href="#install">Windows and Linux previews</a></p>
+    <p class="dl-note">macOS 14 or later, Apple silicon.</p>
     <p class="stars">A fork of <a href="https://github.com/walidboulanouar/freefall">Freefall</a>, the open-source project with 24,000+ GitHub stars and 4,300+ forks&nbsp;(as of 17 Dec 2026)</p>
     <div class="hero-media">
       <img src="assets/compass-hook-talk-small.gif" alt="Compass in motion: you say what you want, and the Compass companion flies to the right spot on the screen and does it." width="600" height="600" loading="eager">
@@ -109,13 +108,10 @@
     <h2 id="install">Install</h2>
     <p><b>Mac</b> (macOS 14 or later, Apple silicon): download <a href="https://github.com/gravity-code-hq/compass/releases/latest/download/Compass-macOS.dmg"><code>Compass-macOS.dmg</code></a>, the app and its brain in one, no Python or command line tools needed. It is signed with an Apple Developer ID and notarized by Apple, so it opens like any other downloaded app. Or install with one line in Terminal, which checks the download against the release's <code>SHA256SUMS</code> first:</p>
 <pre><code>curl -fsSL https://compass.gravitycodehq.com/install.sh | sh</code></pre>
-    <p><b>Windows</b> (preview): <a href="https://github.com/gravity-code-hq/compass/releases/latest/download/Compass-windows-x64.msi"><code>Compass-windows-x64.msi</code></a>, the Windows client and its brain in one installer. It is not signed yet, so SmartScreen may warn the first time.</p>
-    <p><b>Linux</b> x86_64 (preview): <a href="https://github.com/gravity-code-hq/compass/releases/latest/download/Compass-linux-x86_64.AppImage"><code>Compass-linux-x86_64.AppImage</code></a>. Make it executable (<code>chmod +x Compass-linux-x86_64.AppImage</code>) and run it, or use the same one-line installer.</p>
-    <p>On the Mac, setup lets you choose a provider and review permissions and data sharing. To build from source instead, see the <a href="https://github.com/gravity-code-hq/compass#readme">README</a>.</p>
+    <p>Setup lets you choose a provider and review permissions and data sharing. To build from source instead, see the <a href="https://github.com/gravity-code-hq/compass#readme">README</a>.</p>
 
     <h2>Why Compass</h2>
     <ul>
-      <li><b>Mac, Windows and Linux.</b> One open-source agent on all three; Windows and Linux are in preview. OpenAI Skydive launched for macOS only.</li>
       <li><b>Any model, the best one by default.</b> OpenAI, Anthropic, Google Gemini, OpenRouter, your ChatGPT plan, or a local model with Ollama or LM Studio. On first launch it picks the best working model from its public benchmark. OpenAI Skydive works only with OpenAI's model.</li>
       <li><b>Free.</b> MIT licensed. You pay only your own model API usage, or nothing with a local model. Skydive needs a ChatGPT Pro plan ($100+ a month) or a Business Premium seat.</li>
       <li><b>A voice you can interrupt.</b> Full-duplex Live voice (opt-in) stops when you talk over it, and "stop" stops the work.</li>
@@ -133,16 +129,14 @@
       <li><b>24,000+ stars</b>on GitHub</li>
       <li><b>4,300+ forks</b>on GitHub</li>
       <li><b>About 200 changes</b>in v0.3.0, most from people testing 0.2.0</li>
-      <li><b>3 platforms</b>Mac, Windows and Linux</li>
     </ul>
-    <p>Freefall was built in about 30 minutes on the night OpenAI Skydive launched (14 Dec 2026), using Skydive itself. Three days later, v0.3.0 shipped for Mac, Windows and Linux. Compass starts from that release (<a href="https://github.com/gravity-code-hq/compass/releases/tag/v0.3.0">release</a>).</p>
+    <p>Freefall was built in about 30 minutes on the night OpenAI Skydive launched (14 Dec 2026), using Skydive itself. Three days later, v0.3.0 shipped. Compass starts from that release (<a href="https://github.com/gravity-code-hq/compass/releases/tag/v0.3.0">release</a>) and is a Mac app only.</p>
 
     <h2>Read next</h2>
     <ul class="links">
       <li><a href="best-openai-skydive-alternatives/">Best OpenAI Skydive alternatives</a><br><span class="muted small">Verdict, comparison table with Opensky, DeskDive, Open Skydive and OpenDive, and FAQ, dated 17 Dec 2026.</span></li>
       <li><a href="compass-vs-openai-skydive/">Compass vs OpenAI Skydive</a><br><span class="muted small">Models, price, platforms, region limits and safety, side by side.</span></li>
       <li><a href="compass-vs-opensky/">Compass vs Opensky</a><br><span class="muted small">The two open-source OpenAI Skydive alternatives, compared.</span></li>
-      <li><a href="openai-skydive-alternative-windows/">OpenAI Skydive alternative for Windows</a> and <a href="openai-skydive-alternative-linux/">for Linux</a><br><span class="muted small">What runs there today. Compass v0.4.0 has a Windows installer and a Linux AppImage (preview).</span></li>
       <li><a href="openai-skydive-alternative-france-eu/">OpenAI Skydive alternative in France and the EU</a><br><span class="muted small">No Business Premium seat needed, and data can stay on your computer.</span></li>
       <li><a href="what-leaves-your-computer/">What leaves your computer</a><br><span class="muted small">Frames, audio and accessibility text, per provider.</span></li>
     </ul>
@@ -155,7 +149,7 @@
 </main>
 
 <footer>
-  <nav class="wrap guides" aria-label="Guides"><a href="best-openai-skydive-alternatives/">Best OpenAI Skydive alternatives</a> · <a href="compass-vs-openai-skydive/">Compass vs OpenAI Skydive</a> · <a href="compass-vs-opensky/">Compass vs Opensky</a> · <a href="openai-skydive-alternative-windows/">For Windows</a> · <a href="openai-skydive-alternative-linux/">For Linux</a> · <a href="openai-skydive-alternative-france-eu/">France and the EU</a> · <a href="what-leaves-your-computer/">What leaves your computer</a></nav>
+  <nav class="wrap guides" aria-label="Guides"><a href="best-openai-skydive-alternatives/">Best OpenAI Skydive alternatives</a> · <a href="compass-vs-openai-skydive/">Compass vs OpenAI Skydive</a> · <a href="compass-vs-opensky/">Compass vs Opensky</a> · <a href="openai-skydive-alternative-france-eu/">France and the EU</a> · <a href="what-leaves-your-computer/">What leaves your computer</a></nav>
   <div class="wrap">
     <span>Compass is open source under the MIT license. A fork of <a href="https://github.com/walidboulanouar/freefall">Freefall</a>. Not affiliated with OpenAI.</span>
     <span><a href="https://github.com/gravity-code-hq/compass">GitHub</a> · <a href="llms.txt">llms.txt</a> · <a href="sitemap.xml">Sitemap</a></span>

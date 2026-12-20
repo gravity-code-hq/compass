@@ -314,9 +314,23 @@ public struct InputTextAppend: Codable, Equatable, Sendable {
     public var text: String
     public var replay: Bool?
     public var routine_only: Bool? = nil
-    public init(text: String, replay: Bool? = nil) {
+    /// The text selected in the user's app when they asked (SelectedText).
+    public var selection: String? = nil
+    public init(text: String, replay: Bool? = nil, selection: String? = nil) {
         self.text = text
         self.replay = replay
+        self.selection = selection
+    }
+}
+
+/// Push to talk released. `pointer`: where a spoken "click" lands (global
+/// points). `selection`: as on a typed request.
+public struct InputAudioEnd: Codable, Equatable, Sendable {
+    public var pointer: ClientState.Point?
+    public var selection: String?
+    public init(pointer: ClientState.Point? = nil, selection: String? = nil) {
+        self.pointer = pointer
+        self.selection = selection
     }
 }
 

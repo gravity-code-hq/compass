@@ -143,6 +143,34 @@ final class FakeInputs: AudioInputListing {
         #expect(!MemoryPolicy.remembers(replayed, memoryOn: true, firstRun: false))
     }
 
+    /// "Fix this" needs a subject: a typed or spoken request carries the text
+    /// the user has selected. A replay does not, and nothing selected sends no field.
+    @Test func aRequestCarriesTheSelectedText() throws {
+        let s = ClientSession(config: SessionConfig())
+        var sent: [Envelope] = []
+        s.connection.sentTap = { sent.append($0) }
+        var selected: String? = "  Q3 revenue grew 12%\n"
+        s.readSelection = { selected }
+        s.sendText("make this shorter")
+        s.endAudio()
+        s.sendText("make this shorter", replay: true)
+        selected = "   "
+        s.sendText("what is on screen")
+        selected = String(repeating: "é", count: WireLimits.selectionChars + 50)
+        s.sendText("summarize this")
+        #expect(sent.map(\.type) == [EventType.inputTextAppend, EventType.inputAudioEnd, EventType.inputTextAppend,
+                                     EventType.inputTextAppend, EventType.inputTextAppend])
+        #expect(sent[0].data["selection"]?.string == "Q3 revenue grew 12%")
+        #expect(sent[1].data["selection"]?.string == "Q3 revenue grew 12%")
+        #expect(sent[1].data["pointer"]?["x"] != nil)  // a spoken request still says where the pointer is
+        #expect(sent[2].data["selection"] == nil)
+        #expect(sent[3].data["selection"] == nil)
+        #expect(sent[4].data["selection"]?.string?.unicodeScalars.count == WireLimits.selectionChars)
+        // A password field's selection never leaves, whatever it holds.
+        #expect(SelectedText.wire("hunter2", secure: true) == nil)
+        #expect(SelectedText.wire(nil, secure: false) == nil)
+    }
+
     @Test func memoryGoesToTheBrainAsOneEvent() throws {
         let s = ClientSession(config: SessionConfig())
         var sent: [Envelope] = []

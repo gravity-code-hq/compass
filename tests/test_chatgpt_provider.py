@@ -221,7 +221,7 @@ def test_doctor_with_a_hostile_path_runs_nothing(tmp_path, monkeypatch):
     exe.chmod(0o755)
     monkeypatch.chdir(work)
     monkeypatch.setattr(chatgpt, "_candidate_dirs", lambda home: [])  # exercise only PATH
-    expected = "lookup skipped" if chatgpt.ownership_issue() else "not found"
+    expected = "not found"
     for path in [".", ""]:
         monkeypatch.setenv("PATH", path)
         monkeypatch.delenv("COMPASS_CODEX_BIN", raising=False)
@@ -265,8 +265,7 @@ def test_doctor_reports_presence_and_sign_in_without_tokens(codex):
 
 
 @pytest.mark.parametrize("provider", ["fake:demo", "chatgpt:", "codex:"])
-def test_doctor_missing_cli_with_ownership_checks(monkeypatch, provider):
-    monkeypatch.setattr(chatgpt, "ownership_issue", lambda: None)
+def test_doctor_missing_cli(provider):
     line, fix = chatgpt_plan_check(Config(provider=provider), find=lambda cfg: None, status=unexpected_status)
     assert "Codex CLI not found" in line and "ownership" not in line
     if provider == "fake:demo":

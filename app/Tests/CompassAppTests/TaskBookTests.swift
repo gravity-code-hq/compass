@@ -31,6 +31,26 @@ private func step(_ id: String, _ line: String) -> Step {
     #expect(old.steps.map(\.line) == ["press cmd+space"])
 }
 
+/// A request sent while a task runs joins the brain's queue: it is said once,
+/// only for the user's own request, and its clock starts when it runs.
+@Test func aQueuedRequestIsAnnouncedOnceAndTimedFromItsStart() {
+    var tasks: [TaskRecord] = []
+    let asked = Date(timeIntervalSince1970: 1000)
+    TaskBook.update(TaskUpdated(taskID: "1", state: "active", title: "export the report", origin: "user"), session: "s_a", mode: "background", in: &tasks, now: asked)
+    let waiting = TaskUpdated(taskID: "2", state: "queued", title: "email it to Sam", origin: "user")
+    #expect(TaskBook.joinsQueue(waiting, session: "s_a", in: tasks))
+    TaskBook.update(waiting, session: "s_a", mode: "background", in: &tasks, now: asked.addingTimeInterval(2))
+    #expect(!TaskBook.joinsQueue(waiting, session: "s_a", in: tasks))  // already said
+    // The model's own to-do entries are queued too, and never announced.
+    #expect(!TaskBook.joinsQueue(TaskUpdated(taskID: "3", state: "queued", title: "step two", origin: "model"), session: "s_a", in: tasks))
+    #expect(!TaskBook.joinsQueue(TaskUpdated(taskID: "4", state: "active", title: "now", origin: "user"), session: "s_a", in: tasks))
+
+    let started = asked.addingTimeInterval(30)
+    TaskBook.update(TaskUpdated(taskID: "2", state: "active", title: "email it to Sam", origin: "user"), session: "s_a", mode: "background", in: &tasks, now: started)
+    #expect(tasks.first { $0.title == "email it to Sam" }?.started == started)
+    #expect(CompanionNotice.queued.count <= CompanionNotice.limit)
+}
+
 @Test func stepsAndClocksIgnoreStaleRecordsFromHistory() {
     // An older record (raw task id, no run) left "active" when the app quit.
     var tasks = [TaskRecord(id: "1", title: "old", state: "active", started: Date(timeIntervalSince1970: 0), mode: "background",

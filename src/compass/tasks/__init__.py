@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Container
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -21,6 +21,13 @@ CREATE TABLE IF NOT EXISTS notes (
   task_id INTEGER,
   text TEXT NOT NULL,
   created REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS kept (
+  task_id INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  text TEXT NOT NULL,
+  updated REAL NOT NULL,
+  PRIMARY KEY (task_id, name)
 );
 CREATE TABLE IF NOT EXISTS history (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -56,6 +63,10 @@ class TaskStore:
         self.db.executescript(SCHEMA)
         self.session = session
         self.next_id = next_id
+        # Ids of the user's requests waiting behind the running task (the
+        # session's queue). They are not the planner's to-do list: summary()
+        # leaves them out, so a run never starts on the next request.
+        self.waiting: Container[int] = ()
         if in_memory:
             # Sessions publish notes for every task. The rowid already orders each task's notes by id.
             self.db.execute("CREATE INDEX notes_by_task ON notes(task_id)")
@@ -66,7 +77,9 @@ class TaskStore:
     def _row(self, r) -> Task:
         return Task(r[0], r[1], r[2])
 
-    def add(self, title: str, activate: bool = False) -> Task:
+    def add(self, title: str, activate: bool = False, waiting: bool = False) -> Task:
+        """waiting: a request queued behind the running task. It never takes
+        the active slot, even when the planner closed its own task early."""
         now = time.time()
         # The id first: if asking for it fails, nothing has changed yet, and the
         # active task stays active (public #1178 review: a failed id used to
@@ -75,7 +88,7 @@ class TaskStore:
         new_id = self.next_id() if self.next_id else None  # None: AUTOINCREMENT
         status = "queued"
         with self.db:  # one transaction: both changes, or neither
-            if activate or self.active() is None:
+            if activate or (self.active() is None and not waiting):
                 self._deactivate()
                 status = "active"
             cur = self.db.execute(
@@ -149,6 +162,52 @@ class TaskStore:
             rows = self.db.execute("SELECT text FROM notes WHERE task_id=? ORDER BY id DESC LIMIT ?", (task_id, limit))
         return [r[0] for r in rows][::-1]
 
+    def keep(self, task_id: int | None, name: str, text: str, limit: int = 6) -> bool:
+        """A named note of a task (0: no task): the same name replaces it, an
+        empty text removes it. False when the task already has `limit` others."""
+        owner = task_id or 0
+        with self.db:
+            if not text:
+                self.db.execute("DELETE FROM kept WHERE task_id=? AND name=?", (owner, name))
+                return True
+            others = self.db.execute("SELECT count(*) FROM kept WHERE task_id=? AND name!=?", (owner, name))
+            if others.fetchone()[0] >= limit:
+                return False
+            self.db.execute(
+                "INSERT OR REPLACE INTO kept (task_id, name, text, updated) VALUES (?,?,?,?)",
+                (owner, name, text, time.time()),
+            )
+        return True
+
+    def kept(self, task_id: int | None) -> list[tuple[str, str]]:
+        """(name, text) of a task's named notes, oldest first."""
+        rows = self.db.execute("SELECT name, text FROM kept WHERE task_id=? ORDER BY updated, name", (task_id or 0,))
+        return [(name, text) for name, text in rows]
+
+    def search(self, text: str, limit: int = 8, chars: int = 200) -> list[str]:
+        """Earlier tasks, notes and named notes that contain `text` (any
+        case), newest first, each as one short line."""
+        needle = text.strip().lower()
+        if not needle:
+            return []
+        found: list[tuple[float, str]] = []
+        for task_id, title, status, when in self.db.execute(
+            "SELECT id, title, status, updated FROM tasks WHERE instr(lower(title), ?) > 0", (needle,)
+        ):
+            found.append((when, f"task #{task_id} [{status}] {title}"))
+        for task_id, body, when in self.db.execute(
+            "SELECT task_id, text, created FROM notes WHERE instr(lower(text), ?) > 0", (needle,)
+        ):
+            found.append((when, f"note{f' (task #{task_id})' if task_id else ''}: {body}"))
+        for task_id, name, body, when in self.db.execute(
+            "SELECT task_id, name, text, updated FROM kept "
+            "WHERE instr(lower(text), ?) > 0 OR instr(lower(name), ?) > 0",
+            (needle, needle),
+        ):
+            found.append((when, f"kept {name}{f' (task #{task_id})' if task_id else ''}: {body}"))
+        found.sort(key=lambda row: row[0], reverse=True)
+        return [" ".join(line.split())[:chars] for _, line in found[:limit]]
+
     def log(self, kind: str, text: str, task_id: int | None = None) -> None:
         self.db.execute(
             "INSERT INTO history (task_id, session, kind, text, created) VALUES (?,?,?,?,?)",
@@ -158,4 +217,9 @@ class TaskStore:
 
     def summary(self) -> str:
         rows = self.db.execute("SELECT id, title, status FROM tasks WHERE status!='done' ORDER BY id")
-        return "\n".join(f"#{task_id} [{status}] {title}" for task_id, title, status in rows) or "none"
+        return (
+            "\n".join(
+                f"#{task_id} [{status}] {title}" for task_id, title, status in rows if task_id not in self.waiting
+            )
+            or "none"
+        )

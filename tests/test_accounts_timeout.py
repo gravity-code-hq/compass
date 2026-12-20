@@ -1,4 +1,4 @@
-"""A status probe that runs past its deadline is stopped, also where os.killpg does not exist (Windows)."""
+"""A status probe that runs past its deadline is stopped, also when its process group cannot be signalled."""
 
 from __future__ import annotations
 
@@ -24,14 +24,7 @@ def test_run_status_stops_a_timed_out_child(tmp_path):
     assert elapsed < 5.0
 
 
-def test_run_status_falls_back_to_kill_without_killpg(tmp_path, monkeypatch):
-    monkeypatch.delattr(os, "killpg", raising=False)
-    result, elapsed = _sleeper(tmp_path)
-    assert result is None
-    assert elapsed < 5.0
-
-
-def test_run_status_kills_the_process_when_killpg_is_missing(monkeypatch):
+def test_run_status_kills_the_process_when_killpg_fails(monkeypatch):
     killed = []
 
     class FakeProc:
@@ -47,6 +40,10 @@ def test_run_status_kills_the_process_when_killpg_is_missing(monkeypatch):
             killed.append(True)
 
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: FakeProc())
-    monkeypatch.delattr(accounts.os, "killpg", raising=False)
+
+    def no_group(pid, sig):
+        raise ProcessLookupError(pid)
+
+    monkeypatch.setattr(accounts.os, "killpg", no_group)
     assert accounts.run_status(["probe"], {}, ".") is None
     assert killed == [True]

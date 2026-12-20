@@ -17,11 +17,22 @@ import Testing
     @Test func everyErrorSaysWhatHappenedInFortyCharacters() {
         let long = String(repeating: "detail ", count: 30)
         for code in ["timeout", "stuck", "max_turns", "unverified", "instant", "insert", "agent_acting", "acting_lock", "audio", "audio_busy",
-                     "audio_empty", "capture_start", "task", "error", "something_new"] {
+                     "audio_empty", "capture_start", "queue", "task", "error", "something_new"] {
             let n = CompanionNotice.error(code: code, message: long)
             #expect(n.short.count <= CompanionNotice.limit, "\(code): \(n.short)")
             #expect(!n.short.isEmpty && n.full == long.trimmingCharacters(in: .whitespaces))
         }
+    }
+
+    /// The brain's queue errors (server/session.py) in a few plain words.
+    @Test func queueErrorsSayWhichOne() {
+        let full = "8 requests are already waiting. Say it again once one has run."
+        #expect(CompanionNotice.error(code: "queue", message: full).short == "The queue is full")
+        let none = "No waiting request matches “banana”. Waiting: 1. export report pdf; 2. email sam meeting."
+        #expect(CompanionNotice.error(code: "queue", message: none).short == "No queued request matches that")
+        let failed = "“email it to Sam” did not start: mode unavailable on this client"
+        let n = CompanionNotice.error(code: "queue", message: failed)
+        #expect(n.short == "A queued request did not start" && n.full == failed)
     }
 
     @Test func aLongModelErrorGetsAPlainLineAndTheCardKeepsTheReason() {

@@ -20,7 +20,6 @@ import pytest
 
 from everyday_cases import CASES, STILL_PAGE, Case, Outcome
 from everyday_mac import FakeMac
-from brain_host import as_brain_host
 from compass.config import Config
 from compass.server import Hub
 from compass.server.session import HEADER
@@ -66,7 +65,6 @@ async def _send(ws, kind, **data):
 
 
 async def run_case(case: Case, monkeypatch, timeout: float = 20.0) -> tuple[FakeMac, Outcome]:
-    as_brain_host(monkeypatch, "macos")
     model = StubModel(case.model)
     monkeypatch.setattr("compass.server.session.get_provider", lambda *a, **k: model)
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")  # never used: the stub plans

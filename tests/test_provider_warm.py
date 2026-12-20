@@ -171,3 +171,45 @@ def test_other_planners_start_nothing(monkeypatch):
     for provider in ("fake:demo", "openai:gpt-6-luna", "openrouter:google/gemini-3.1-flash-lite"):
         assert asyncio.run(session(Hub(Config(provider=provider, decider="fake")), work)) is None
     assert built == []
+
+
+def test_holding_the_talk_keys_opens_the_planner_connection(monkeypatch):
+    """Push-to-talk audio arriving means a request is coming: the planner's
+    connection is opened then, once per PRECONNECT_EVERY_S, and nothing is
+    opened for a session that only connected."""
+    opened = []
+
+    class Planner:
+        async def preconnect(self):
+            opened.append(time.monotonic())
+
+    monkeypatch.setattr(session_mod, "get_provider", lambda *a, **k: Planner())
+
+    def chunk(seq):
+        return session_mod.HEADER.pack(2, seq / 10, seq) + b"\x00\x00" * 240
+
+    async def work(ws, s):
+        await asyncio.sleep(0.1)
+        assert opened == []  # connected, not talking
+        for seq in range(1, 6):
+            await ws.send(chunk(seq))
+        await asyncio.sleep(0.2)
+        assert len(opened) == 1  # five chunks inside one window
+        s.preconnected -= session_mod.PRECONNECT_EVERY_S  # the window passed
+        await ws.send(chunk(6))
+        await asyncio.sleep(0.2)
+        return len(opened)
+
+    hub = Hub(Config(provider="openai:gpt-6-luna", decider="fake", stt="off"))
+    assert asyncio.run(session(hub, work)) == 2
+
+
+def test_a_planner_with_no_connection_to_open_is_left_alone():
+    async def work(ws, s):
+        await ws.send(session_mod.HEADER.pack(2, 0.1, 1) + b"\x00\x00" * 240)
+        await asyncio.sleep(0.2)
+        return s.preconnecting
+
+    # The scripted demo model makes no HTTP request.
+    hub = Hub(Config(provider="fake:demo", decider="fake", stt="off"))
+    assert asyncio.run(session(hub, work)) is None

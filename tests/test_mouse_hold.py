@@ -8,14 +8,6 @@ from compass.commands import Command, Rejected, parse_line
 from compass.decide.fake import FakeDecider
 from compass.providers.gemini_computer_use import action_to_lines
 from compass.safety.gate import SafetyGate
-from brain_host import as_brain_host
-
-
-@pytest.fixture(autouse=True)
-def _mac_brain(monkeypatch):
-    # The gates in this file name macOS: the brain reads key names like a Mac
-    # on every runner (tests/conftest.py).
-    as_brain_host(monkeypatch, "macos")
 
 
 M = Mapping(1280, 800, 0, 0, 1440, 900)

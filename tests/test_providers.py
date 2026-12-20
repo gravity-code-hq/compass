@@ -64,7 +64,8 @@ def test_anthropic_stream(mock, monkeypatch):
     assert "".join(collect(p)) == "click 1 2\n"
     body = json.loads(seen[0].content)
     assert seen[0].headers["x-api-key"] == "k"
-    assert body["system"] == "sys" and body["stream"] is True
+    assert body["system"] == [{"type": "text", "text": "sys", "cache_control": {"type": "ephemeral"}}]
+    assert body["stream"] is True
     assert body["messages"][0]["content"][0]["type"] == "image"
     assert p.timing.input_tokens == 12 and p.timing.first_token_at is not None
 
@@ -481,3 +482,67 @@ def test_anthropic_reports_invalid_text_delta_as_a_provider_error(mock, monkeypa
     with pytest.raises(ProviderError, match="invalid content block delta"):
         collect(provider, images=())
     assert provider.timing.done_at is None
+
+
+# ---------------------------------------------------------------- prompt caching
+def test_anthropic_counts_the_whole_prompt_and_what_the_cache_served(mock, monkeypatch):
+    # Anthropic's input_tokens is only the part that was not cached.
+    usage = {"input_tokens": 40, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 1500}
+    mock(
+        lambda r: sse(
+            [
+                {"type": "message_start", "message": {"usage": usage}},
+                {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "wait 1\n"}},
+                {"type": "message_delta", "usage": {"output_tokens": 3}},
+                {"type": "message_stop"},
+            ]
+        )
+    )
+    p = get_provider("anthropic:claude-haiku-5-5", cfg_with(monkeypatch, ANTHROPIC_API_KEY="k"))
+    assert "".join(collect(p)) == "wait 1\n"
+    assert (p.timing.input_tokens, p.timing.cached_tokens) == (1540, 1500)
+
+
+def test_anthropic_cache_breakpoint_sits_on_the_system_prompt_only(mock, monkeypatch):
+    seen = mock(
+        lambda r: sse(
+            [
+                {"type": "message_start", "message": {"usage": {"input_tokens": 5}}},
+                {"type": "message_stop"},
+            ]
+        )
+    )
+    p = get_provider("anthropic:claude-haiku-5-5", cfg_with(monkeypatch, ANTHROPIC_API_KEY="k"))
+    collect(p)
+    body = json.loads(seen[0].content)
+    assert [b.get("cache_control") for b in body["system"]] == [{"type": "ephemeral"}]
+    # The user turn (context, screenshot) is new every turn: no breakpoint there.
+    assert "cache_control" not in json.dumps(body["messages"])
+    assert p.timing.cached_tokens is None
+
+
+def test_openai_sends_a_cache_key_to_openai_only_and_reads_cached_tokens(mock, monkeypatch):
+    done = {
+        "type": "response.completed",
+        "response": {
+            "usage": {"input_tokens": 2000, "output_tokens": 9, "input_tokens_details": {"cached_tokens": 1024}}
+        },
+    }
+    seen = mock(lambda r: sse([{"type": "response.output_text.delta", "delta": "wait 1\n"}, done]))
+    p = get_provider("openai:gpt-6-luna", cfg_with(monkeypatch, OPENAI_API_KEY="k"))
+    assert "".join(collect(p)) == "wait 1\n"
+    assert json.loads(seen[0].content)["prompt_cache_key"] == "compass-planner"
+    assert (p.timing.input_tokens, p.timing.cached_tokens) == (2000, 1024)
+
+    monkeypatch.setenv("COMPASS_OPENAI_BASE_URL", "http://127.0.0.1:9/v1")
+    other = get_provider("openai:gpt-6-luna", Config())
+    collect(other)
+    assert "prompt_cache_key" not in json.loads(seen[1].content)
+
+
+def test_compatible_servers_report_cached_tokens_when_they_send_them(mock, monkeypatch):
+    usage = {"prompt_tokens": 900, "completion_tokens": 2, "prompt_tokens_details": {"cached_tokens": 512}}
+    mock(lambda r: sse([{"choices": [{"delta": {"content": "wait 5\n"}}], "usage": usage}]))
+    p = get_provider("openrouter:any/model-id:free", cfg_with(monkeypatch, OPENROUTER_API_KEY="o"))
+    assert "".join(collect(p)) == "wait 5\n"
+    assert (p.timing.input_tokens, p.timing.cached_tokens) == (900, 512)

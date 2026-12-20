@@ -1,5 +1,5 @@
 """The agent must not start a second Compass agent by typing its CLI into a
-terminal (public #63). On a real Windows run under `--live`, `open` failed and
+terminal (public #63). On a real run under `--live`, `open` failed and
 the model typed the `compass run --live --yes-live ...` command it saw on
 screen into a terminal, then pressed Return, at risk 0.
 
@@ -17,8 +17,6 @@ import pytest
 from compass.commands import MAX_TYPE_CHARS, parse_line
 from compass.decide.fake import FakeDecider
 from compass.safety.gate import LINE_BREAKS, SafetyGate, starts_compass_agent
-
-from brain_host import as_brain_host
 
 TERMINAL = 'text area "Terminal"'
 
@@ -84,11 +82,10 @@ ALLOW = [
 ]
 
 
-def verdict(monkeypatch, line: str, platform: str = "macos", **kw) -> str:
+def verdict(line: str, **kw) -> str:
     # As in the report: the client reports focus in a terminal, and the
     # decider scores the typing 0.
-    as_brain_host(monkeypatch, platform)
-    gate = SafetyGate(FakeDecider({"risk": 0}), platform=platform, **kw)
+    gate = SafetyGate(FakeDecider({"risk": 0}), **kw)
     cmd = parse_line(line)
 
     async def run():
@@ -102,21 +99,21 @@ def typed(text: str) -> str:
 
 
 @pytest.mark.parametrize("text", DENY)
-def test_typing_a_compass_agent_with_its_checks_off_is_refused(monkeypatch, text):
+def test_typing_a_compass_agent_with_its_checks_off_is_refused(text):
     assert starts_compass_agent(text) == "deny"
-    assert verdict(monkeypatch, typed(text)) == "deny"
+    assert verdict(typed(text)) == "deny"
 
 
 @pytest.mark.parametrize("text", CONFIRM)
-def test_typing_a_compass_command_that_acts_asks(monkeypatch, text):
+def test_typing_a_compass_command_that_acts_asks(text):
     assert starts_compass_agent(text) == "confirm"
-    assert verdict(monkeypatch, typed(text)) == "confirm"
+    assert verdict(typed(text)) == "confirm"
 
 
 @pytest.mark.parametrize("text", ALLOW)
-def test_ordinary_text_mentioning_compass_is_not_flagged(monkeypatch, text):
+def test_ordinary_text_mentioning_compass_is_not_flagged(text):
     assert starts_compass_agent(text) is None
-    assert verdict(monkeypatch, typed(text)) == "allow"
+    assert verdict(typed(text)) == "allow"
 
 
 @pytest.mark.parametrize(
@@ -126,39 +123,39 @@ def test_ordinary_text_mentioning_compass_is_not_flagged(monkeypatch, text):
         '& "D:\\Program Files\\Compass\\compass.exe" run --live --yes-live --text hi',
     ],
 )
-def test_the_windows_path_form_is_refused_on_a_windows_client(monkeypatch, text):
+def test_a_quoted_backslash_path_form_is_refused(text):
     assert starts_compass_agent(text) == "deny"
-    assert verdict(monkeypatch, typed(text), platform="windows") == "deny"
+    assert verdict(typed(text)) == "deny"
 
 
-def test_dangerous_shell_text_still_wins(monkeypatch):
+def test_dangerous_shell_text_still_wins():
     # The new rule sits after the deny rules: a confirm never downgrades a deny.
-    assert verdict(monkeypatch, typed("compass run --live --text hi; rm -rf ~")) == "deny"
+    assert verdict(typed("compass run --live --text hi; rm -rf ~")) == "deny"
 
 
-def test_confirmations_off_still_refuses_but_lets_a_plain_run_through(monkeypatch):
+def test_confirmations_off_still_refuses_but_lets_a_plain_run_through():
     # With confirmations off every confirm runs; the deny holds.
-    assert verdict(monkeypatch, typed("compass run --live --yes-live --text hi"), confirmations=False) == "deny"
-    assert verdict(monkeypatch, typed("compass run --live --text hi"), confirmations=False) == "allow"
+    assert verdict(typed("compass run --live --yes-live --text hi"), confirmations=False) == "deny"
+    assert verdict(typed("compass run --live --text hi"), confirmations=False) == "allow"
 
 
 @pytest.mark.parametrize("brk", sorted(LINE_BREAKS), ids=lambda ch: f"U+{ord(ch):04X}")
-def test_every_line_break_starts_a_command(monkeypatch, brk):
+def test_every_line_break_starts_a_command(brk):
     # Each of these types as Return, so the text after it is a new command:
     # "cd ~<U+2028>compass run --live --yes-live" once only asked, and ran
     # with confirmations off.
     text = "cd ~" + brk + "compass run --live --yes-live --text hi"
     assert starts_compass_agent(text) == "deny"
-    assert verdict(monkeypatch, typed(text), confirmations=False) == "deny"
+    assert verdict(typed(text), confirmations=False) == "deny"
 
 
 @pytest.mark.parametrize("brk", sorted(LINE_BREAKS), ids=lambda ch: f"U+{ord(ch):04X}")
-def test_a_backslash_continuation_across_any_line_break_is_one_command(monkeypatch, brk):
+def test_a_backslash_continuation_across_any_line_break_is_one_command(brk):
     # A backslash before Return continues the command, so the flag on the next
     # line belongs to it: refused, not just asked.
     text = "compass run --live \\" + brk + "--yes-live --text hi"
     assert starts_compass_agent(text) == "deny"
-    assert verdict(monkeypatch, typed(text), confirmations=False) == "deny"
+    assert verdict(typed(text), confirmations=False) == "deny"
 
 
 @pytest.mark.parametrize(

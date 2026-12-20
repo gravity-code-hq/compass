@@ -4,6 +4,9 @@ import Foundation
 ///
 ///     move X Y            click X Y [left|right|middle] [xN]     double X Y
 ///     drag X1 Y1 X2 Y2    scroll X Y DX DY                        type "text"
+///     drag X1 Y1 X2 Y2 X3 Y3 ... [ms=N]   (press at the first point, pass
+///                                          through each next point, let go at
+///                                          the last; ms=N: the whole drag's time)
 ///     press KEY[+KEY]     hold KEY | release KEY                  wait MS
 ///     hold mouse [left|right|middle] | release mouse
 ///     inspect X Y W H     say "short spoken reply"                done "summary"
@@ -23,11 +26,20 @@ import Foundation
 /// `click(10, 20)` and smart quotes are accepted; prose returns nil.
 public enum MouseButton: String, Codable, Sendable { case left, right, middle }
 
+/// A waypoint of a `drag` line, in screenshot pixels.
+public struct DragPoint: Equatable, Sendable {
+    public var x: Int
+    public var y: Int
+    public init(x: Int, y: Int) { self.x = x; self.y = y }
+}
+
 public enum Command: Equatable, Sendable {
     case move(x: Int, y: Int)
     case click(x: Int, y: Int, button: MouseButton, count: Int)
     case double(x: Int, y: Int)
-    case drag(x1: Int, y1: Int, x2: Int, y2: Int)
+    /// Press at x1 y1, pass through `via` in order, let go at x2 y2.
+    /// `ms`: how long the whole drag takes (nil: the usual quick drag).
+    case drag(x1: Int, y1: Int, x2: Int, y2: Int, via: [DragPoint] = [], ms: Int? = nil)
     case scroll(x: Int, y: Int, dx: Int, dy: Int)
     case type(text: String)
     case press(keys: [String])
@@ -127,7 +139,7 @@ public enum Command: Equatable, Sendable {
         switch self {
         case .move(let x, let y), .click(let x, let y, _, _), .double(let x, let y), .scroll(let x, let y, _, _):
             return (x, y)
-        case .drag(let x1, let y1, _, _): return (x1, y1)
+        case .drag(let x1, let y1, _, _, _, _): return (x1, y1)
         case .inspect(let x, let y, let w, let h): return (x + w / 2, y + h / 2)
         case .pointAt(let x, let y, _): return (x, y)
         default: return nil
@@ -156,6 +168,10 @@ public enum CommandParser {
     ]).union(inkVerbs)
     public static let maxElementID = 100_000
     public static let maxOpenChars = 200
+    /// One `drag` line: its points (press, waypoints, release) and the
+    /// longest a timed drag may take. commands.py holds the same two.
+    public static let maxDragPoints = 40
+    public static let maxDragMs = 10_000
     public static let maxLabelChars = 120
     static let verbAliases: [String: String] = [
         "doubleclick": "double", "double_click": "double", "dblclick": "double",
@@ -333,8 +349,32 @@ public enum CommandParser {
             return ok(.click(x: xy[0], y: xy[1], button: button, count: count))
         case "drag":
             guard let v = nums(tokens, 4) else { return bad("drag needs X1 Y1 X2 Y2") }
-            if !(inBounds(v[0], v[1]) && inBounds(v[2], v[3])) { return bad("drag point outside screenshot") }
-            return ok(.drag(x1: v[0], y1: v[1], x2: v[2], y2: v[3]))
+            // More points and `ms=N` only when the whole line is that form:
+            // numbers, then at most one ms=N. Anything else after the first
+            // four numbers is ignored, as it always was. Same as commands.py.
+            var ms: Int?
+            var more = Array(tokens.dropFirst(4))
+            if let last = more.last, last.range(of: #"^[mM][sS]=[0-9]{1,6}$"#, options: .regularExpression) != nil,
+               let n = Int(last.dropFirst(3)) {
+                ms = n
+                more.removeLast()
+                if !(1...maxDragMs).contains(n) { return bad("drag ms must be 1-\(maxDragMs)") }
+            }
+            var path: [Int] = []
+            if !more.isEmpty {
+                if let extra = nums(more, more.count) {
+                    if extra.count % 2 != 0 { return bad("drag needs X Y pairs: an odd number of coordinates") }
+                    path = extra
+                } else if ms != nil {
+                    return bad("drag needs X Y pairs before ms=N")
+                }
+            }
+            var points = [DragPoint(x: v[0], y: v[1]), DragPoint(x: v[2], y: v[3])]
+            for i in stride(from: 0, to: path.count, by: 2) { points.append(DragPoint(x: path[i], y: path[i + 1])) }
+            if points.count > maxDragPoints { return bad("drag takes at most \(maxDragPoints) points") }
+            if !points.allSatisfy({ inBounds($0.x, $0.y) }) { return bad("drag point outside screenshot") }
+            let end = points[points.count - 1]
+            return ok(.drag(x1: v[0], y1: v[1], x2: end.x, y2: end.y, via: Array(points.dropFirst().dropLast()), ms: ms))
         case "scroll":
             guard let v = nums(tokens, 4) else { return bad("scroll needs X Y DX DY") }
             if !inBounds(v[0], v[1]) { return bad("scroll point outside screenshot") }

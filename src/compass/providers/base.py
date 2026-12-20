@@ -170,6 +170,9 @@ class StreamTiming:
     done_at: float | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    # How many of input_tokens the provider read from its prompt cache (the
+    # system prompt is the same every turn, so it is the part that hits).
+    cached_tokens: int | None = None
     # The reply stopped at the output token limit (max_tokens): its last
     # line may be cut in the middle, so the loop does not run it.
     truncated: bool = False

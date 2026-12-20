@@ -16,7 +16,6 @@ from io import BytesIO
 
 from PIL import Image
 
-from brain_host import as_brain_host
 from compass.act.executor import ExecResult
 from compass.capture.ring import META_GRACE_S, FrameRing, shows_after
 from compass.decide.fake import FakeDecider
@@ -59,7 +58,6 @@ def run_click(monkeypatch, before_ack, after_ack, after_done=()):
     `before_ack` / `after_ack`: frames (seq, ts, color, captured, meta_delay)
     sent around the ack, whose `at` is 1.5 on the client clock. `after_done`:
     frames sent once the done is acknowledged, while _settle is polling."""
-    as_brain_host(monkeypatch, "macos")
     click_then_done(monkeypatch)
     # The planner spec below needs a key to pass the session's missing-key
     # check; click_then_done stands in for the model, so nothing is sent.

@@ -23,14 +23,6 @@ from compass.types import Frame
 
 from test_server import frame, send, until
 from ws_test_server import socket_dir, ws_connection
-from brain_host import as_brain_host
-
-
-@pytest.fixture(autouse=True)
-def _mac_brain(monkeypatch):
-    # The gates in this file name macOS: the brain reads key names like a Mac
-    # on every runner (tests/conftest.py).
-    as_brain_host(monkeypatch, "macos")
 
 
 W, H = 128, 96  # test_server.frame() size

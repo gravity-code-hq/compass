@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Callable
 
 import httpx
 
@@ -62,6 +62,39 @@ def client(base_url: str = "") -> httpx.AsyncClient:
     return c
 
 
+PRECONNECT_TIMEOUT = httpx.Timeout(5.0)
+
+
+async def preconnect(base_url: str) -> None:
+    """Open a connection to `base_url` and leave it in the pool, so the next
+    request skips the TCP and TLS handshake. Sends a bare HEAD: no key, no
+    body, nothing about the user. Any failure is left for the real request
+    to report."""
+    if not base_url.startswith(("http://", "https://")):
+        return
+    try:
+        await client(base_url).head(base_url, timeout=PRECONNECT_TIMEOUT)
+    except (httpx.HTTPError, OSError):
+        pass
+
+
+def chosen_temperature(provider: Any, most: float = 2.0) -> float | None:
+    """The temperature the user set (Config.temperature, put on the adapter
+    by get_provider), capped at what this API takes; None: not set."""
+    value = getattr(provider, "temperature", None)
+    return None if value is None or value < 0 else min(float(value), most)
+
+
+class Pooled:
+    """An adapter whose requests go through `client(self.base_url)`."""
+
+    base_url: str | None
+
+    async def preconnect(self) -> None:
+        if self.base_url:
+            await preconnect(self.base_url)
+
+
 async def aclose_all() -> None:
     """Close this loop's pooled clients. Clients from another loop cannot be
     closed safely from here; they are dropped and reclaimed by the GC."""
@@ -94,10 +127,28 @@ def _safe_error_text(body: bytes, limit: int = 400) -> str:
     return redact_provider_text(text)[:limit]
 
 
+DRAIN_S = 0.25
+
+
+async def drain(rest: AsyncIterator[Any]) -> None:
+    """Read a finished reply to its end, so its connection goes back to the
+    pool: httpx closes a connection whose reply was left partly unread, and
+    the next request then pays a new TLS handshake. Normally only the end
+    marker is left. A server that keeps the stream open gets DRAIN_S, then
+    the connection is closed as before."""
+    try:
+        async with asyncio.timeout(DRAIN_S):
+            async for _ in rest:
+                pass
+    except (TimeoutError, httpx.HTTPError):
+        pass
+
+
 async def _sse_data(resp: httpx.Response) -> AsyncIterator[str | None]:
     """Mark event boundaries with None, including a missing final blank line."""
     saw_data = False
-    async for line in resp.aiter_lines():
+    lines = resp.aiter_lines()
+    async for line in lines:
         if not line:
             yield None
         elif line.startswith("data:"):
@@ -106,6 +157,7 @@ async def _sse_data(resp: httpx.Response) -> AsyncIterator[str | None]:
                 continue
             saw_data = True
             if data == "[DONE]":
+                await drain(lines)
                 break
             yield data
     if not saw_data:
@@ -133,9 +185,12 @@ async def sse_json(
     timing: StreamTiming | None = None,
     base_url: str = "",
     model_spec: str = "",
+    last: Callable[[dict[str, Any]], bool] | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """POST `payload` and yield each SSE `data:` JSON object as it arrives.
-    `model_spec` ("ollama:qwen2.5vl:7b") is named when the server answers 404."""
+    `model_spec` ("ollama:qwen2.5vl:7b") is named when the server answers 404.
+    `last` names the event after which the caller stops reading: the rest of
+    the reply is read first (drain), so the connection is kept."""
     c = client(base_url or _origin(url))
     async with c.stream("POST", url, headers=headers, json=payload) as resp:
         if timing:
@@ -151,7 +206,8 @@ async def sse_json(
                 retry_after=parse_retry_after(resp.headers.get("retry-after")),
             )
         pending: list[str] = []
-        async for data in _sse_data(resp):
+        events = _sse_data(resp)
+        async for data in events:
             if data is None:
                 if not pending:
                     continue
@@ -171,6 +227,10 @@ async def sse_json(
                     pending.append(data)
                 continue
             if isinstance(event, dict):
+                if last is not None and last(event):
+                    await drain(events)
+                    yield event
+                    return
                 yield event
 
 

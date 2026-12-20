@@ -9,7 +9,6 @@ against the deny and agent rules when Return goes down. It only escalates."""
 import asyncio
 
 import pytest
-from brain_host import as_brain_host
 
 from compass.commands import parse_line
 from compass.safety import gate
@@ -18,9 +17,9 @@ from compass.safety.gate import TYPED_LINE_CAP, TYPED_LINE_NOTE, SafetyGate, Ver
 TERMINAL = 'text area "Terminal"'
 
 
-def run(lines, platform="macos", **kw):
+def run(lines, **kw):
     """Assess and finalize each line in order, as the brain does."""
-    g = SafetyGate(platform=platform, **kw)
+    g = SafetyGate(**kw)
 
     async def go():
         out = []
@@ -52,17 +51,10 @@ def run(lines, platform="macos", **kw):
         (['type "compass run \\\\"', "press return", 'type "--yes-live"', "press return"], "deny"),
     ],
 )
-def test_a_command_typed_in_pieces_is_checked_on_return(monkeypatch, lines, verdict):
-    as_brain_host(monkeypatch, "macos")
+def test_a_command_typed_in_pieces_is_checked_on_return(lines, verdict):
     _, out = run(lines)
     action, reason = out[-1]
     assert action == verdict and reason.endswith(TYPED_LINE_NOTE), out
-
-
-def test_windows_shell_rules_see_the_whole_line(monkeypatch):
-    as_brain_host(monkeypatch, "windows")
-    _, out = run(['type "de"', 'type "l /f /s /q *"', "press return"], platform="windows")
-    assert out[-1][0] == "deny", out
 
 
 @pytest.mark.parametrize(
@@ -76,23 +68,20 @@ def test_windows_shell_rules_see_the_whole_line(monkeypatch):
         ["press return"],
     ],
 )
-def test_ordinary_lines_do_not_change(monkeypatch, lines):
-    as_brain_host(monkeypatch, "macos")
+def test_ordinary_lines_do_not_change(lines):
     _, out = run(lines)
     assert not any(r.endswith(TYPED_LINE_NOTE) for _, r in out), out
 
 
-def test_deny_holds_with_confirmations_off_and_confirm_turns_into_allow(monkeypatch):
-    as_brain_host(monkeypatch, "macos")
+def test_deny_holds_with_confirmations_off_and_confirm_turns_into_allow():
     _, out = run(['type "compass run "', 'type "--yes-live"', "press return"], confirmations=False)
     assert out[-1][0] == "deny", out
     _, out = run(['type "compass run "', 'type "--live"', "press return"], confirmations=False)
     assert out[-1][0] == "allow" and "(confirmations off)" in out[-1][1], out
 
 
-def test_it_only_escalates(monkeypatch):
-    as_brain_host(monkeypatch, "macos")
-    g = SafetyGate(platform="macos")
+def test_it_only_escalates():
+    g = SafetyGate()
     g.typed_line = "compass run --live"
     cmd = parse_line("press return")
     assert g.ordered_verdict(cmd, Verdict("deny", "x")).reason == "x"
@@ -101,10 +90,9 @@ def test_it_only_escalates(monkeypatch):
     assert g.ordered_verdict(cmd, Verdict("confirm", "risk")).action == "deny"
 
 
-def test_checking_twice_is_the_same(monkeypatch):
+def test_checking_twice_is_the_same():
     # The server's gate runs ordered_verdict before its own finalize does.
-    as_brain_host(monkeypatch, "macos")
-    g = SafetyGate(platform="macos")
+    g = SafetyGate()
     g.typed_line = "su"
     cmd = parse_line('type "do ls\\n"')
     first = g.ordered_verdict(cmd, Verdict("allow"))
@@ -112,9 +100,8 @@ def test_checking_twice_is_the_same(monkeypatch):
     assert g.typed_line == "su"
 
 
-def test_a_line_that_does_not_run_is_not_part_of_the_line(monkeypatch):
-    as_brain_host(monkeypatch, "macos")
-    g = SafetyGate(platform="macos", live=True)  # no confirm callback: every ask is a no
+def test_a_line_that_does_not_run_is_not_part_of_the_line():
+    g = SafetyGate(live=True)  # no confirm callback: every ask is a no
     asyncio.run(g.finalize(parse_line('type "compass run "'), Verdict("confirm", "x")))
     assert g.typed_line == ""
     asyncio.run(g.finalize(parse_line('type "ls"'), Verdict("allow")))
@@ -122,9 +109,8 @@ def test_a_line_that_does_not_run_is_not_part_of_the_line(monkeypatch):
     assert g.typed_line == "ls", "a declined Return leaves the line in place"
 
 
-def test_a_line_over_the_cap_asks_on_return(monkeypatch):
-    as_brain_host(monkeypatch, "macos")
-    g = SafetyGate(platform="macos")
+def test_a_line_over_the_cap_asks_on_return():
+    g = SafetyGate()
     for _ in range(TYPED_LINE_CAP // 1000 + 1):
         asyncio.run(g.finalize(parse_line('type "' + "a" * 1000 + '"'), Verdict("allow")))
     assert len(g.typed_line) == TYPED_LINE_CAP and g.typed_overflow
@@ -153,16 +139,14 @@ def test_line_after():
         ['type "su"', 'type "do ls"', "hold ctrl", "hold m"],
     ],
 )
-def test_control_m_and_j_run_the_line(monkeypatch, lines):
-    as_brain_host(monkeypatch, "macos")
+def test_control_m_and_j_run_the_line(lines):
     _, out = run(lines)
     assert out[-1][0] == "deny" and out[-1][1].endswith(TYPED_LINE_NOTE), out
 
 
-def test_typing_under_a_held_control_adds_no_text(monkeypatch):
+def test_typing_under_a_held_control_adds_no_text():
     # Each character is a chord, not text: `hold ctrl`, `type "a"` is
     # Control+A (start of line), and Control+M ends the line.
-    as_brain_host(monkeypatch, "macos")
     g, _ = run(['type "ls"', "hold ctrl", 'type "a"'])
     assert g.typed_line == "ls"
     g, _ = run(['type "ls"', "hold ctrl", 'type "m"', "release ctrl", 'type "x"'])
@@ -178,22 +162,21 @@ def test_typing_under_a_held_control_adds_no_text(monkeypatch):
         ['type "compass run --live --yes\\\\"', "press return", 'type "-live"', "press return"],
     ],
 )
-def test_a_continued_line_is_read_as_the_shell_joins_it(monkeypatch, lines):
-    as_brain_host(monkeypatch, "macos")
+def test_a_continued_line_is_read_as_the_shell_joins_it(lines):
     _, out = run(lines)
     assert "deny" in [a for a, _ in out], out
 
 
 def test_joining_never_drops_the_space_reading():
     # `sudo \` Return `ls`: the space join still sees sudo.
-    g = SafetyGate(platform="macos")
+    g = SafetyGate()
     assert g.text_rules("sudo\\\nls").action == "deny"
     assert g.text_rules("su\\\ndo ls").action == "deny"
     assert g.text_rules("su\\\r\ndo ls").action == "deny"
     assert gate.join_continuations("a\\ b\\\r\nc") == "abc"
 
 
-def test_the_line_spans_the_session_not_one_gate(monkeypatch):
+def test_the_line_spans_the_session_not_one_gate():
     """Every task, MCP act and Live act builds a new gate. Before, typing
     "su" in one act and "do ls" plus Return in the next passed."""
     from compass.config import Config
@@ -201,12 +184,10 @@ def test_the_line_spans_the_session_not_one_gate(monkeypatch):
     from compass.server.dispatch import WireGate
     from compass.server.session import Session
 
-    as_brain_host(monkeypatch, "macos")
-
     async def go():
         s = Session(Config(decider="fake"))
         try:
-            s.mode, s.platform, s.cmd_id = "background", "macos", "c_test"
+            s.mode, s.cmd_id = "background", "c_test"
 
             async def yes(cmd, verdict):
                 return True

@@ -14,7 +14,7 @@ import hashlib
 import sys
 from pathlib import Path
 
-INSTALLERS = ("Compass-macOS.dmg", "Compass-linux-x86_64.AppImage", "Compass-windows-x64.msi")
+INSTALLERS = ("Compass-macOS.dmg",)
 ALLOWED = frozenset(INSTALLERS + ("compass.rb", "compass-sbom.spdx.json", "SHA256SUMS"))
 
 

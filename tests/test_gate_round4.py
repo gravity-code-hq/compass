@@ -6,7 +6,6 @@ N1 A Tab typed on one line, then Space, Return or spaced text on the next,
    pressed the next control: the planned focus stayed on the field.
 N2 A run that ended with the mouse held let go wherever the pointer was.
 N3 after_cmd was not capped at the commands the session sent.
-Rust clients report text fields as "field": a click on one left focus unknown.
 "orders" alone asked on every Orders nav link.
 "SUBMİT" (Turkish dotted İ) stopped matching once text was casefolded.
 """
@@ -15,7 +14,7 @@ import pytest
 
 from compass.decide.local import risky
 
-from test_gate_round3 import DELETE, FIELD, REPORT, SEARCH, el, lag, run
+from test_gate_round3 import DELETE, FIELD, REPORT, SEARCH, lag, run
 
 UNKNOWN = "(the focused element is unknown)"
 
@@ -36,7 +35,7 @@ def test_a_typed_tab_then_a_press_asks(monkeypatch, script, asked_line):
 
 
 def test_a_typed_tab_then_return_in_the_next_turn_asks_with_no_focus_report(monkeypatch):
-    # The Rust clients never send a focus report.
+    # No focus report from the client.
     ran, asked = run(
         monkeypatch, [SEARCH, DELETE], ['type #3 "Jev\\t"\n', 'press return\ndone "x"\n'], step_done=0.0, delay_s=0.05
     )
@@ -96,27 +95,6 @@ def test_a_report_naming_no_command_yet_counts(monkeypatch):
     lag(monkeypatch)
     ran, asked = run(monkeypatch, [SEARCH], ['press return\ndone "x"\n'], focus=FIELD)
     assert asked == [] and "press return" in ran
-
-
-# ------------------------------------------------ Rust text fields
-@pytest.mark.parametrize("role", ["field", "combobox"])
-def test_a_click_on_a_rust_text_field_names_the_focus(monkeypatch, role):
-    # A browser's address bar (its exact name): its Return loads, and the
-    # named focus lets it run.
-    bar = el(3, role, "Address and search bar", 2, 50, w=60)
-    ran, asked = run(monkeypatch, [bar], ['click 10 54\ntype "Bob Smith"\npress return\ndone "x"\n'])
-    assert asked == [] and "press return" in ran and 'type "Bob Smith"' in ran
-    # A field only labelled "Search": Windows and Linux report no search role,
-    # and a label is no proof, so it asks like a form field.
-    search = el(3, role, "Search", 2, 50, w=60)
-    ran, asked = run(monkeypatch, [search], ['click 10 54\ntype "Bob Smith"\npress return\ndone "x"\n'])
-    assert asked == [f'press return (the focused element is {role} "Search", where Return may send)'], asked
-    # A form field: the focus is named too (not unknown), and Return into it
-    # may submit, so it asks whatever the score (dev #353).
-    name = el(3, role, "Name", 2, 50, w=60)
-    ran, asked = run(monkeypatch, [name], ['click 10 54\ntype "Bob Smith"\npress return\ndone "x"\n'])
-    assert asked == [f'press return (the focused element is {role} "Name", where Return may send)'], asked
-    assert 'type "Bob Smith"' in ran and "press return" not in ran
 
 
 # ------------------------------------------------ "orders"

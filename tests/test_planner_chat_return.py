@@ -25,7 +25,6 @@ from compass.decide.fake import FakeDecider
 from compass.providers.fake import FakeProvider
 from compass.safety.gate import EDITOR_APPS, SafetyGate, return_may_send
 
-from brain_host import as_brain_host
 from test_elements import client, payload
 from test_server import frame, send
 
@@ -55,8 +54,7 @@ async def replay(monkeypatch, elements, script, *, task, decider, risk=None, sta
     planner = FakeProvider(script=script)
     monkeypatch.setattr("compass.server.session.get_provider", lambda *_: planner)
     ran, asked = [], []
-    as_brain_host(monkeypatch, "macos")
-    async with client(decider=decider, platform="macos") as (ws, s):
+    async with client(decider=decider) as (ws, s):
         await send(ws, "ax.elements", **payload(*elements))
         for state in states:
             await send(ws, "client.state", **state)
@@ -150,9 +148,8 @@ def test_return_in_a_search_or_address_field_runs_without_asking(monkeypatch, fi
 # ----------------------------------------------------------- the gate alone
 
 
-def verdict(monkeypatch, line, focus, platform="macos", app=None):
-    as_brain_host(monkeypatch, platform)
-    g = SafetyGate(decider=FakeDecider({"risk": 0.0}), threshold=0.6, platform=platform)
+def verdict(line, focus, app=None):
+    g = SafetyGate(decider=FakeDecider({"risk": 0.0}), threshold=0.6)
     targets = focus if isinstance(focus, list) else [focus] if focus else []
     return asyncio.run(g.assess(parse_line(line), targets=targets, app=app))
 
@@ -163,15 +160,14 @@ def verdict(monkeypatch, line, focus, platform="macos", app=None):
     [
         el(1, "AXTextArea", "Message", 0, 0),
         el(1, "AXTextField", "Name", 0, 0),  # a form field: Return submits
-        el(1, "field", "Type a message", 0, 0),  # Windows and Linux
+        el(1, "field", "Type a message", 0, 0),  # a plain role name asks too
         el(1, "document", "Compose", 0, 0),
         el(1, "AXTextArea", "Search notes", 0, 0),  # a text area is never a search field
     ],
-    ids=["chat", "form-field", "pc-field", "document", "text-area-named-search"],
+    ids=["chat", "form-field", "plain-field", "document", "text-area-named-search"],
 )
-@pytest.mark.parametrize("platform", ["macos", "windows"])
-def test_return_into_a_text_input_asks_whatever_the_score(monkeypatch, keys, field, platform):
-    v = verdict(monkeypatch, f"press {keys}", field, platform)
+def test_return_into_a_text_input_asks_whatever_the_score(keys, field):
+    v = verdict(f"press {keys}", field)
     assert v.action == "confirm", (keys, field, v)
 
 
@@ -181,15 +177,14 @@ def test_return_into_a_text_input_asks_whatever_the_score(monkeypatch, keys, fie
         el(1, "AXSearchField", "Messages", 0, 0),  # the Mac client reports the AXSearchField subrole as the role
         el(1, "AXTextField", None, 0, 0, id="WEB_BROWSER_ADDRESS_AND_SEARCH_FIELD"),  # Safari
         el(1, "AXTextField", "Address and search bar", 0, 0),  # Chrome, Edge
-        el(1, "field", "Address and search bar", 0, 0),  # Chrome on Windows
         el(1, "AXTextField", None, 0, 0, id="urlbar-input"),  # Firefox
         el(1, "AXComboBox", None, 0, 0, placeholder="Search or enter address"),  # Firefox
     ],
-    ids=["search-field", "safari-id", "chrome-omnibox", "chrome-windows", "firefox-id", "firefox-placeholder"],
+    ids=["search-field", "safari-id", "chrome-omnibox", "firefox-id", "firefox-placeholder"],
 )
-def test_return_in_a_search_or_address_field_takes_the_score(monkeypatch, field):
+def test_return_in_a_search_or_address_field_takes_the_score(field):
     assert not return_may_send(field)
-    assert verdict(monkeypatch, "press return", field).action == "allow"
+    assert verdict("press return", field).action == "allow"
 
 
 @pytest.mark.parametrize(
@@ -200,24 +195,36 @@ def test_return_in_a_search_or_address_field_takes_the_score(monkeypatch, field)
         el(1, "AXTextField", "Research topic", 0, 0),
         el(1, "AXComboBox", "URL", 0, 0),
         el(1, "field", "Find in page", 0, 0),
-        el(1, "field", "Search", 0, 0),  # Windows and Linux report no search role
+        el(1, "field", "Search", 0, 0),  # a plain role name is never a search field
+        el(1, "field", "Address and search bar", 0, 0),  # nor an address bar
         el(1, "AXTextField", None, 0, 0, placeholder="Your address"),
         el(1, "AXTextField", "Address and search bar, then Send", 0, 0),  # not the exact name
         el(1, "AXTextArea", None, 0, 0, id="urlbar-input"),  # an address bar id on a text area
     ],
-    ids=["email", "search-label", "research", "url", "find", "pc-search", "placeholder", "not-exact", "text-area"],
+    ids=[
+        "email",
+        "search-label",
+        "research",
+        "url",
+        "find",
+        "plain-search",
+        "plain-address",
+        "placeholder",
+        "not-exact",
+        "text-area",
+    ],
 )
-def test_a_field_merely_named_like_search_or_an_address_asks(monkeypatch, field):
+def test_a_field_merely_named_like_search_or_an_address_asks(field):
     assert return_may_send(field)
-    assert verdict(monkeypatch, "press return", field).action == "confirm"
+    assert verdict("press return", field).action == "confirm"
 
 
-def test_the_new_floor_never_loosens_anything(monkeypatch):
+def test_the_new_floor_never_loosens_anything():
     # A button with focus keeps its name floor; unknown focus keeps its floor.
-    assert "Send" in verdict(monkeypatch, "press return", el(1, "AXButton", "Send", 0, 0)).reason
-    assert verdict(monkeypatch, "press return", None).reason == "the focused element is unknown"
+    assert "Send" in verdict("press return", el(1, "AXButton", "Send", 0, 0)).reason
+    assert verdict("press return", None).reason == "the focused element is unknown"
     # Space in a text field types a space, it does not send.
-    assert verdict(monkeypatch, "press space", el(1, "AXTextArea", "Message", 0, 0)).action == "allow"
+    assert verdict("press space", el(1, "AXTextArea", "Message", 0, 0)).action == "allow"
     # Not text inputs, and not dicts at all.
     assert not return_may_send(el(1, "AXButton", "OK", 0, 0)) and not return_may_send(None)
 
@@ -272,17 +279,17 @@ DOC = el(1, "document", "Untitled", 0, 0)
 
 
 @pytest.mark.parametrize("app", DOCUMENT_EDITORS)
-@pytest.mark.parametrize("field", [BODY, DOC, CODE_AREAS[0]], ids=["body", "doc", "src"])
+@pytest.mark.parametrize("field", [BODY, CODE_AREAS[0]], ids=["body", "src"])
 @pytest.mark.parametrize("keys", ["return", "enter", "shift+return"])
-def test_return_in_a_document_of_a_document_app_runs_without_asking(monkeypatch, app, field, keys):
-    assert verdict(monkeypatch, f"press {keys}", field, app=app).action == "allow"
+def test_return_in_a_document_of_a_document_app_runs_without_asking(app, field, keys):
+    assert verdict(f"press {keys}", field, app=app).action == "allow"
 
 
 @pytest.mark.parametrize("app", CODE_EDITORS)
 @pytest.mark.parametrize("field", CODE_AREAS, ids=["xcode", "monaco", "jetbrains"])
 @pytest.mark.parametrize("keys", ["return", "enter", "shift+return"])
-def test_return_in_a_code_editors_own_text_area_runs_without_asking(monkeypatch, app, field, keys):
-    assert verdict(monkeypatch, f"press {keys}", field, app=app).action == "allow"
+def test_return_in_a_code_editors_own_text_area_runs_without_asking(app, field, keys):
+    assert verdict(f"press {keys}", field, app=app).action == "allow"
 
 
 @pytest.mark.parametrize("app", CODE_EDITORS)
@@ -321,8 +328,8 @@ def test_return_in_a_code_editors_own_text_area_runs_without_asking(monkeypatch,
         "ssh",
     ],
 )
-def test_anything_but_the_code_editor_itself_asks_in_a_code_editor(monkeypatch, app, field):
-    v = verdict(monkeypatch, "press return", field, app=app)
+def test_anything_but_the_code_editor_itself_asks_in_a_code_editor(app, field):
+    v = verdict("press return", field, app=app)
     assert v.action == "confirm" and "where Return may send" in v.reason
 
 
@@ -336,25 +343,26 @@ def test_anything_but_the_code_editor_itself_asks_in_a_code_editor(monkeypatch, 
     ],
     ids=["terminal", "comments-panel", "share-sheet"],
 )
-def test_a_chat_or_terminal_box_asks_in_a_document_app_too(monkeypatch, app, field):
-    assert verdict(monkeypatch, "press return", field, app=app).action == "confirm"
+def test_a_chat_or_terminal_box_asks_in_a_document_app_too(app, field):
+    assert verdict("press return", field, app=app).action == "confirm"
 
 
 @pytest.mark.parametrize("app", NEVER)
 @pytest.mark.parametrize("field", [BODY, DOC, MESSAGE], ids=["body", "doc", "chat"])
-def test_return_in_a_browser_mail_chat_or_terminal_text_area_still_asks(monkeypatch, app, field):
+def test_return_in_a_browser_mail_chat_or_terminal_text_area_still_asks(app, field):
     assert app.lower() not in EDITOR_APPS
-    v = verdict(monkeypatch, "press return", field, app=app)
+    v = verdict("press return", field, app=app)
     assert v.action == "confirm" and "where Return may send" in v.reason
 
 
-def test_return_with_no_known_app_still_asks(monkeypatch):
-    assert verdict(monkeypatch, "press return", BODY, app=None).action == "confirm"
+def test_return_with_no_known_app_still_asks():
+    assert verdict("press return", BODY, app=None).action == "confirm"
 
 
-@pytest.mark.parametrize("app", ["com.apple.Notes", "notepad.exe", "Notepad", "code", "winword"])
-def test_windows_has_no_exemption(monkeypatch, app):
-    assert verdict(monkeypatch, "press return", DOC, platform="windows", app=app).action == "confirm"
+@pytest.mark.parametrize("app", EDITORS)
+def test_a_plain_document_role_has_no_editor_exemption(app):
+    # Only the AX text area of an editor app is exempt.
+    assert verdict("press return", DOC, app=app).action == "confirm"
 
 
 @pytest.mark.parametrize(
@@ -373,32 +381,32 @@ def test_windows_has_no_exemption(monkeypatch, app):
     ids=["cmd", "control", "option", "single-line", "copilot", "chat", "comment", "message", "agent"],
 )
 @pytest.mark.parametrize("app", ["com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92", "com.apple.Notes"])
-def test_in_an_editor_a_chord_a_form_field_or_a_chat_box_still_asks(monkeypatch, keys, field, app):
-    assert verdict(monkeypatch, f"press {keys}", field, app=app).action == "confirm"
+def test_in_an_editor_a_chord_a_form_field_or_a_chat_box_still_asks(keys, field, app):
+    assert verdict(f"press {keys}", field, app=app).action == "confirm"
 
 
-def test_a_held_cmd_makes_return_a_chord_in_an_editor(monkeypatch):
-    as_brain_host(monkeypatch, "macos")
-    g = SafetyGate(decider=FakeDecider({"risk": 0.0}), threshold=0.6, platform="macos")
+def test_a_held_cmd_makes_return_a_chord_in_an_editor():
+    g = SafetyGate(decider=FakeDecider({"risk": 0.0}), threshold=0.6)
     v = asyncio.run(g.assess(parse_line("press return"), targets=[BODY], held={"cmd"}, app="com.apple.Notes"))
     assert v.action == "confirm"
 
 
-def test_every_focus_the_brain_names_must_be_an_editor_area(monkeypatch):
+def test_every_focus_the_brain_names_must_be_an_editor_area():
     # The planned focus is the note body, the client reports a chat box: asks.
     chat = el(2, "AXTextArea", "Ask Copilot", 0, 0)
     code = CODE_AREAS[1]
-    assert verdict(monkeypatch, "press return", [code, chat], app="com.microsoft.VSCode").action == "confirm"
-    assert verdict(monkeypatch, "press return", [code, code], app="com.microsoft.VSCode").action == "allow"
-    assert verdict(monkeypatch, "press return", [BODY, DOC], app="com.apple.Notes").action == "allow"
+    assert verdict("press return", [code, chat], app="com.microsoft.VSCode").action == "confirm"
+    assert verdict("press return", [code, code], app="com.microsoft.VSCode").action == "allow"
+    assert verdict("press return", [BODY, CODE_AREAS[0]], app="com.apple.Notes").action == "allow"
+    assert verdict("press return", [BODY, DOC], app="com.apple.Notes").action == "confirm"
 
 
-def test_the_editor_exemption_never_clears_another_floor(monkeypatch):
+def test_the_editor_exemption_never_clears_another_floor():
     send_button = el(1, "AXButton", "Send", 0, 0)
-    assert verdict(monkeypatch, "press return", send_button, app="com.apple.Notes").action == "confirm"
-    assert verdict(monkeypatch, "press return", None, app="com.apple.Notes").reason == "the focused element is unknown"
+    assert verdict("press return", send_button, app="com.apple.Notes").action == "confirm"
+    assert verdict("press return", None, app="com.apple.Notes").reason == "the focused element is unknown"
     # A typed line break still asks through the text rules.
-    assert verdict(monkeypatch, 'type "milk\\neggs"', BODY, app="com.apple.Notes").action == "confirm"
+    assert verdict('type "milk\\neggs"', BODY, app="com.apple.Notes").action == "confirm"
 
 
 # ------------------------------------------ the app a planned line goes to
@@ -579,10 +587,8 @@ def test_a_scroll_keeps_the_app_only_on_an_element_dict(hit, keeps):
 
 
 @pytest.mark.parametrize("name", ["Editor for terminal_output", "Editor for chat_panel"])
-def test_an_underscore_separates_words_in_names(monkeypatch, name):
-    assert verdict(
-        monkeypatch, "press return", el(1, "AXTextArea", name, 0, 0), app="com.jetbrains.pycharm"
-    ).action == ("confirm")
+def test_an_underscore_separates_words_in_names(name):
+    assert verdict("press return", el(1, "AXTextArea", name, 0, 0), app="com.jetbrains.pycharm").action == ("confirm")
 
 
 def test_a_scroll_over_the_note_itself_keeps_the_exemption(monkeypatch):
@@ -600,8 +606,8 @@ def test_a_scroll_over_the_note_itself_keeps_the_exemption(monkeypatch):
 
 @pytest.mark.parametrize("name", ["Ask a question", "Write a post", "Message input", "Write something", "Post a reply"])
 @pytest.mark.parametrize("app", ["com.apple.Notes", "com.microsoft.VSCode"])
-def test_question_post_write_and_input_boxes_ask_in_editors(monkeypatch, name, app):
-    assert verdict(monkeypatch, "press return", el(1, "AXTextArea", name, 0, 0), app=app).action == "confirm"
+def test_question_post_write_and_input_boxes_ask_in_editors(name, app):
+    assert verdict("press return", el(1, "AXTextArea", name, 0, 0), app=app).action == "confirm"
 
 
 @pytest.mark.parametrize(

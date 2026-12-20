@@ -3,7 +3,7 @@ what live mode would post."""
 
 from __future__ import annotations
 
-import sys
+import math
 from dataclasses import dataclass, field
 
 from ..commands import Command
@@ -34,14 +34,6 @@ class OSEvent:
             where = "cursor" if self.x is None or self.y is None else f"{self.x:.1f},{self.y:.1f}"
             return f"{self.kind}({where}){extra}{cs}{fl}"
         if self.kind in {"key_down", "key_up"}:
-            if sys.platform == "win32":
-                # The Windows backend sends the key name's virtual-key code and
-                # ignores the Quartz code and flags (public #290, #1260).
-                from .windows import VK_NAMES
-
-                vk = VK_NAMES.get(self.key or "")
-                code = f"0x{vk:02x}" if vk is not None else "none"
-                return f"{self.kind}({self.key}={code})"
             fl = f" flags=0x{self.flags:x}" if self.flags else ""
             return f"{self.kind}({self.key}=0x{self.keycode:02x}){fl}"
         if self.kind == "scroll":
@@ -79,6 +71,33 @@ SCROLL_PX_PER_LINE = 40
 TYPE_CHUNK = 20  # CGEventKeyboardSetUnicodeString handles up to 20 UTF-16 units
 
 
+# A drag moves in steps: DRAG_STEPS per leg with DRAG_STEP_MS between them.
+# A timed drag (`ms=N`) shares one step per DRAG_STEP_MS of its time between
+# the legs by their length, so the pointer keeps one speed along the path;
+# every leg gets at least one step (each waypoint is reached exactly), and
+# the whole drag at most MAX_DRAG_STEPS. The clients plan the same steps.
+DRAG_STEPS = 8
+DRAG_STEP_MS = 12
+MAX_DRAG_STEPS = 600
+
+
+def drag_steps(path: list[tuple[float, float]], ms: int | None) -> tuple[list[int], int]:
+    """(steps for each leg of `path`, pause after each step in ms)."""
+    legs = len(path) - 1
+    if ms is None:
+        return [DRAG_STEPS] * legs, DRAG_STEP_MS
+    # Spelled out so every planner computes the same doubles: dx * dx (not
+    # ** 2), and a plain left-to-right sum (the built-in sum() compensates).
+    lengths = [math.sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay)) for (ax, ay), (bx, by) in zip(path, path[1:])]
+    total = 0.0
+    for length in lengths:
+        total += length
+    budget = min(MAX_DRAG_STEPS, max(legs, ms // DRAG_STEP_MS))
+    # floor(x + 0.5), not round(): the Swift and Rust planners round the same way.
+    steps = [max(1, math.floor(budget * length / total + 0.5)) if total > 0 else 1 for length in lengths]
+    return steps, max(1, ms // sum(steps))
+
+
 def plan_events(cmd: Command, mapping: Mapping | None, held: HeldState) -> list[OSEvent]:
     """Translate one command. Mutates `held` for hold/release."""
     a = cmd.args
@@ -104,13 +123,15 @@ def plan_events(cmd: Command, mapping: Mapping | None, held: HeldState) -> list[
         return evs
 
     if v == "drag":
-        x1, y1 = mapping.to_global(a["x1"], a["y1"])
-        x2, y2 = mapping.to_global(a["x2"], a["y2"])
+        points = [(a["x1"], a["y1"]), *(tuple(p) for p in a.get("via", ())), (a["x2"], a["y2"])]
+        path = [mapping.to_global(x, y) for x, y in points]
+        (x1, y1), (x2, y2) = path[0], path[-1]
         evs = [OSEvent("mouse_move", x1, y1, flags=f), OSEvent("mouse_down", x1, y1, flags=f), OSEvent("sleep", ms=50)]
-        steps = 8
-        for i in range(1, steps + 1):
-            evs.append(OSEvent("mouse_drag", x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps, flags=f))
-            evs.append(OSEvent("sleep", ms=12))
+        steps, pause = drag_steps(path, a.get("ms"))
+        for (ax, ay), (bx, by), n in zip(path, path[1:], steps):
+            for i in range(1, n + 1):
+                evs.append(OSEvent("mouse_drag", ax + (bx - ax) * i / n, ay + (by - ay) * i / n, flags=f))
+                evs.append(OSEvent("sleep", ms=pause))
         evs.append(OSEvent("mouse_up", x2, y2, flags=f))
         return evs
 

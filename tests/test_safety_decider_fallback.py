@@ -26,14 +26,6 @@ from compass.commands import parse_line
 from compass.decide.base import Answer
 from compass.decide.fake import FakeDecider
 from compass.safety.gate import SafetyGate, normalized_score
-from brain_host import as_brain_host
-
-
-@pytest.fixture(autouse=True)
-def _mac_brain(monkeypatch):
-    # The gates in this file name macOS: the brain reads key names like a Mac
-    # on every runner (tests/conftest.py).
-    as_brain_host(monkeypatch, "macos")
 
 
 class _StubDecider:

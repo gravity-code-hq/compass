@@ -6,7 +6,6 @@ copy the whole screen for a later paste into the shared app."""
 import asyncio
 
 import pytest
-from brain_host import as_brain_host
 from test_brain import make
 from test_server import client
 
@@ -35,17 +34,16 @@ def press(keys):
     ],
 )
 def test_private_drive_refuses_system_shortcuts_and_screenshots(keys):
-    assert private_drive_shortcut(press(keys), "macos"), keys
+    assert private_drive_shortcut(press(keys)), keys
 
 
 @pytest.mark.parametrize("keys", ["cmd+3", "cmd+shift+6", "cmd+v", "cmd+c", "shift+3", "cmd+shift+t", "return"])
 def test_ordinary_shortcuts_still_run(keys):
-    assert not private_drive_shortcut(press(keys), "macos"), keys
-    assert not private_drive_shortcut(parse_line('type "cmd+shift+3"', width=100, height=100), "macos")
+    assert not private_drive_shortcut(press(keys)), keys
+    assert not private_drive_shortcut(parse_line('type "cmd+shift+3"', width=100, height=100))
 
 
 def test_a_screenshot_chord_is_refused_with_the_rest_of_its_turn(monkeypatch):
-    as_brain_host(monkeypatch, "macos")
     scripts = [
         'press cmd+ctrl+shift+3\npress cmd+v\ndone "pasted"\n',
         'type "hello"\ndone "typed"\n',
@@ -70,7 +68,6 @@ def test_a_screenshot_chord_is_refused_with_the_rest_of_its_turn(monkeypatch):
 
 
 def test_spotlight_is_refused_in_private_drive(monkeypatch):
-    as_brain_host(monkeypatch, "macos")
     brain, provider, backend, _ = make(
         ['press cmd+space\ntype "Terminal"\npress return\ndone "ok"\n', 'done "ok"\n'],
         private_drive=True,

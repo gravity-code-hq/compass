@@ -367,13 +367,24 @@ public final class Executor {
         }
     }
 
+    /// A stop while a batch of events is being posted (any thread). The
+    /// batch checks before each of its pauses, so a timed drag ends between
+    /// two steps and lets go, instead of making Esc twice wait up to 10 s.
+    public func interrupt() { interruptLock.withLock { interruptCount += 1 } }
+    private var interrupts: Int { interruptLock.withLock { interruptCount } }
+    private let interruptLock = NSLock()
+    private var interruptCount = 0
+    struct Interrupted: Error, CustomStringConvertible { var description: String { "interrupted" } }
+
     /// `beforeKey`: checked before each key down and unicode chunk; false
     /// stops the batch (held keys are released) with `TargetLeftFront`.
     /// `keysTo`: where key and unicode events go instead of `target`
     /// (Private Drive: the shared app's pid).
     func postAll(_ evs: [OSEvent], to target: PostTarget, keysTo: PostTarget? = nil, beforeKey: (() -> Bool)? = nil) throws {
+        let stops = interrupts
         do {
             for e in evs {
+                if e.kind == .sleep, interrupts != stops { throw Interrupted() }
                 if let beforeKey, e.kind == .keyDown || e.kind == .unicode, !beforeKey() { throw TargetLeftFront() }
                 // Lock, log out and Force Quit chords reach loginwindow even when
                 // posted to one process: never, in any acting mode, however the

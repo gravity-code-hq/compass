@@ -20,7 +20,6 @@ from compass.elements import parse_table
 from compass.providers.fake import FakeProvider
 from compass.safety.gate import SafetyGate, fast_name_ok, plain_line
 
-from brain_host import as_brain_host
 from test_elements import FIELD, SEARCH, SEND, client, payload
 from test_server import send
 
@@ -35,7 +34,7 @@ def risk_calls(d: FakeDecider) -> int:
 
 async def assess(line, *els, gate=None, decider=None, **kw):
     d = decider or FakeDecider({"risk": 0})
-    g = gate or SafetyGate(d, platform="macos")
+    g = gate or SafetyGate(d)
     t = parse_table(payload(*els)) if els else None
     v = await g.assess(parse_line(line, elements=t), None, "Task: x", **kw)
     return v, d
@@ -48,7 +47,7 @@ def element_verdict(element, line):
     if not hasattr(p, "verb"):
         return None
     d = FakeDecider({"risk": 0})
-    return asyncio.run(SafetyGate(d, platform="macos").assess(p, None, "Task: x")), risk_calls(d)
+    return asyncio.run(SafetyGate(d).assess(p, None, "Task: x")), risk_calls(d)
 
 
 # ---------------------------------------------------------------- the gate
@@ -289,7 +288,7 @@ def test_names_it_does_not_understand_fail_closed(name):
 
 def test_a_secure_subrole_is_never_fast():
     field = el(3, "AXTextField", "Notes", subrole="AXSecureTextField")
-    assert not SafetyGate(None, platform="macos").fast_field(field)
+    assert not SafetyGate(None).fast_field(field)
 
 
 @pytest.mark.parametrize(
@@ -302,7 +301,7 @@ def test_line_breaks_and_control_characters_never_take_the_fast_path(text):
     assert not plain_line(text)
     p = parse_line('type #1 "x"', elements=parse_table(payload(FIELD)))
     p.args["text"] = text
-    v = asyncio.run(SafetyGate(FakeDecider({"risk": 0}), platform="macos").assess(p, None, "Task: x"))
+    v = asyncio.run(SafetyGate(FakeDecider({"risk": 0})).assess(p, None, "Task: x"))
     assert not v.fast
 
 
@@ -311,17 +310,10 @@ def test_line_breaks_still_ask_by_rule():
     assert v.action == "confirm" and not v.fast and risk_calls(d) == 0  # rule 2, no decider needed
 
 
-def test_held_keys_turn_typing_into_chords_and_are_never_fast(monkeypatch):
+def test_held_keys_turn_typing_into_chords_and_are_never_fast():
     # hold cmd, type "d" with shift held is Mail's Send: the chord rule asks.
     v, _ = asyncio.run(assess('type #1 "d"', FIELD, held={"cmd", "shift"}))
     assert v.action == "confirm" and not v.fast
-    # On Windows, alt held and "s" typed is Send in many mail apps: it asks too.
-    as_brain_host(monkeypatch, "windows")
-    d = FakeDecider({"risk": 0})
-    win = SafetyGate(d, platform="windows")
-    v, _ = asyncio.run(assess('type #1 "s"', FIELD, gate=win, decider=d, held={"option"}))
-    assert v.action == "confirm" and not v.fast
-    as_brain_host(monkeypatch, "macos")
     v, d = asyncio.run(assess('type #1 "x"', FIELD, held={"shift"}))  # no chord, but still no fast path
     assert not v.fast and risk_calls(d) == 1
     v, d = asyncio.run(assess("press #1", FIELD, held={"mouse"}))
@@ -339,7 +331,6 @@ def wire_gate_verdicts(reported, lines, gate_held=()):
         s = Session(Config(decider="fake"))
         try:
             s.mode = "dry-run"
-            s.platform = "macos"
             s.cmd_id = "c_test"
             s.state["held"] = reported
             d = FakeDecider({"risk": 0})
@@ -384,7 +375,7 @@ def test_nothing_held_keeps_the_fast_path_on_the_app_client():
 @pytest.mark.parametrize("held", [{"cmd"}, {"mouse"}])
 def test_a_key_held_after_the_fast_check_withdraws_it_at_dispatch(held):
     # Assessed with nothing held; a hold ran before this line was dispatched.
-    g = SafetyGate(FakeDecider({"risk": 0}), platform="macos")
+    g = SafetyGate(FakeDecider({"risk": 0}))
     p = parse_line('type #1 "x"', elements=parse_table(payload(FIELD)))
     v = asyncio.run(g.assess(p, None, "Task: x"))
     assert v.fast and v.action == "allow"
@@ -403,9 +394,9 @@ def test_rules_run_before_the_fast_path():
 
 def test_fast_path_off_and_risk_check_off():
     d = FakeDecider({"risk": 0})
-    v, _ = asyncio.run(assess("press #1", FIELD, gate=SafetyGate(d, fast_path=False, platform="macos"), decider=d))
+    v, _ = asyncio.run(assess("press #1", FIELD, gate=SafetyGate(d, fast_path=False), decider=d))
     assert not v.fast and risk_calls(d) == 1
-    v, _ = asyncio.run(assess("press #1", FIELD, gate=SafetyGate(None, mode="off", platform="macos")))
+    v, _ = asyncio.run(assess("press #1", FIELD, gate=SafetyGate(None, mode="off")))
     assert v.action == "allow" and not v.fast  # off means no check at all, not a fast one
 
 
@@ -417,7 +408,7 @@ def test_config_default_and_untrusted_cwd_config():
 
 
 # ---------------------------------------------- brain and server, no model
-async def run_task(monkeypatch, script, platform="macos", reply=None, sent=None, risk_score=0):
+async def run_task(monkeypatch, script, reply=None, sent=None, risk_score=0):
     """Fake planner writes `script` against FIELD/SEARCH/SEND; returns
     (lines the client ran, first line of each risk question). `reply(cmd)`
     gives the client's result fields for a command (default ok); `sent`
@@ -427,8 +418,7 @@ async def run_task(monkeypatch, script, platform="macos", reply=None, sent=None,
     planner = FakeProvider(script=[script, 'done "stopped"\n'])
     monkeypatch.setattr("compass.server.session.get_provider", lambda *_: planner)
     ran = []
-    as_brain_host(monkeypatch, platform)
-    async with client(decider="fake", platform=platform) as (ws, s):
+    async with client(decider="fake") as (ws, s):
         await send(ws, "ax.elements", **payload(FIELD, SEARCH, SEND))
         await asyncio.sleep(0.05)
         await send(ws, "input.text.append", text="Search for Jev")

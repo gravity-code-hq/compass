@@ -8,7 +8,6 @@ from compass.brain.loop import global_shortcut, same_app
 from compass.commands import parse_line
 from compass.decide.fake import FakeDecider
 
-from brain_host import as_brain_host
 from test_brain import make
 
 
@@ -20,41 +19,15 @@ def press(keys):
     return parse_line(f"press {keys}", width=100, height=100)
 
 
-def test_global_shortcuts_are_recognised_per_platform():
+def test_global_shortcuts_are_recognised():
     for keys in ("cmd+space", "cmd+tab", "cmd+shift+tab", "option+cmd+space"):
-        assert global_shortcut(press(keys), "macos"), keys
-    for keys in ("cmd+l", "space", "ctrl+space"):  # ctrl+space: an editor's completion
-        assert not global_shortcut(press(keys), "macos"), keys
-    for keys in ("win", "win+s", "win+r", "alt+tab", "alt+shift+tab", "ctrl+esc"):
-        assert global_shortcut(press(keys), "windows"), keys
-    for keys in ("ctrl+l", "alt+f4", "ctrl+space"):
-        assert not global_shortcut(press(keys), "windows"), keys
-    for keys in ("super", "super+space", "alt+tab", "alt+f2"):
-        assert global_shortcut(press(keys), "linux"), keys
-    assert not global_shortcut(press("ctrl+t"), "linux")
-    assert not global_shortcut(parse_line('type "cmd+space"', width=100, height=100), "macos")
-
-
-def test_background_refusal_on_windows_does_not_suggest_open(monkeypatch):
-    as_brain_host(monkeypatch, "windows")
-    scripts = ['press alt+tab\ndone "switched"\n', 'click 10 10\ndone "ok"\n']
-    brain, provider, backend, _ = make(
-        scripts,
-        background=True,
-        platform="windows",
-        app_client=True,
-        app_response_timeout_s=0.05,
-        early_done_threshold=None,
-    )
-    brain.cfg.dry_run = False
-    asyncio.run(brain.run("switch to Notepad"))
-    ctx2 = provider.calls[1]["messages"][1].content
-    refusal = next(line for line in ctx2.splitlines() if "refused: in Background mode" in line)
-    assert "open" not in refusal.split("refused:")[1]
+        assert global_shortcut(press(keys)), keys
+    for keys in ("cmd+l", "space", "ctrl+space", "alt+tab"):  # ctrl+space: an editor's completion
+        assert not global_shortcut(press(keys)), keys
+    assert not global_shortcut(parse_line('type "cmd+space"', width=100, height=100))
 
 
 def test_background_refuses_spotlight_and_skips_the_rest_of_the_turn(monkeypatch):
-    as_brain_host(monkeypatch, "macos")
     scripts = [
         'press cmd+space\ntype "Google Chrome"\npress return\ndone "Opened Google Chrome."\n',
         'open "Google Chrome"\ndone "Opened Google Chrome."\n',
@@ -109,7 +82,6 @@ def test_done_after_open_is_refused_while_another_app_is_in_front():
 
 
 def test_background_done_after_open_is_not_checked_against_the_front_app(monkeypatch):
-    as_brain_host(monkeypatch, "macos")
     # Background opens the app without bringing it forward: the user's own app
     # stays in front, and that must not fail the task or keep it acting.
     decider = FakeDecider({"risk": 0, "step_done": 0.95})
@@ -163,3 +135,28 @@ def test_session_brain_knows_background_mode_and_the_reported_front_app():
         assert not s.brain().cfg.background
     finally:
         s.tasks.close()
+
+
+def test_a_release_still_runs_after_a_background_refusal():
+    # hold shift; a refused system shortcut; release shift: the skip of the
+    # rest of the turn must not take the release too, or shift stays down
+    # into the next turn.
+    brain, provider, backend, _ = make(
+        ['hold shift\npress cmd+tab\nrelease shift\ndone "switched"\n', 'done "ok"\n'],
+        early_done_threshold=None,
+        verify_done=False,
+        max_turns=2,
+        platform="macos",
+        background=True,
+        app_client=True,
+        app_response_timeout_s=0.05,
+    )
+    brain.cfg.dry_run = False
+    asyncio.run(brain.run("switch apps with shift held"))
+    downs = [e.key for e in backend.posted if e.kind == "key_down"]
+    ups = [e.key for e in backend.posted if e.kind == "key_up"]
+    ctx2 = provider.calls[1]["messages"][1].content
+    assert downs == ["shift"] and ups == ["shift"]
+    assert "release shift (ok)" in ctx2 and "release shift (skipped" not in ctx2
+    assert "refused: in Background mode" in ctx2
+    assert not brain.executor.held.keys

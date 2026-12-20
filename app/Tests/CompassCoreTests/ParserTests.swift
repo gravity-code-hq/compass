@@ -64,6 +64,28 @@ import Testing
         #expect(CommandParser.parse("click1 2") == nil)
     }
 
+    /// `drag` with waypoints and a duration; the same rules as commands.py.
+    @Test func dragThroughWaypointsAndTimed() {
+        #expect(cmd("drag 1 2 3 4 5 6") == .drag(x1: 1, y1: 2, x2: 5, y2: 6, via: [DragPoint(x: 3, y: 4)]))
+        #expect(cmd("drag 1 2 3 4 5 6 7 8 ms=400")
+            == .drag(x1: 1, y1: 2, x2: 7, y2: 8, via: [DragPoint(x: 3, y: 4), DragPoint(x: 5, y: 6)], ms: 400))
+        #expect(cmd("drag 1 2 3 4 MS=250") == .drag(x1: 1, y1: 2, x2: 3, y2: 4, ms: 250))
+        #expect(cmd("drag(1, 2, 3, 4, 5, 6, ms=300)") == .drag(x1: 1, y1: 2, x2: 5, y2: 6, via: [DragPoint(x: 3, y: 4)], ms: 300))
+        // Anything else after the first four numbers is ignored, as before.
+        #expect(cmd("drag 1 2 3 4 left") == .drag(x1: 1, y1: 2, x2: 3, y2: 4))
+        #expect(cmd("drag 1 2 3 4 5 6 slowly") == .drag(x1: 1, y1: 2, x2: 3, y2: 4))
+        #expect(rejected("drag 1 2 3 4 5") == "drag needs X Y pairs: an odd number of coordinates")
+        #expect(rejected("drag 1 2 3 4 ms=0") == "drag ms must be 1-10000")
+        #expect(rejected("drag 1 2 3 4 ms=10001") == "drag ms must be 1-10000")
+        #expect(rejected("drag 1 2 3 4 x ms=5") == "drag needs X Y pairs before ms=N")
+        #expect(rejected("drag 1 2 3 4 500 6", w: 100, h: 100) == "drag point outside screenshot")
+        let many = (0..<41).map { "\($0) \($0)" }.joined(separator: " ")
+        #expect(rejected("drag " + many) == "drag takes at most 40 points")
+        #expect(cmd("drag " + (0..<40).map { "\($0) \($0)" }.joined(separator: " ")) != nil)
+        // The point a drag acts on is still where it presses.
+        #expect(cmd("drag 1 2 3 4 5 6")?.point.map { [$0.x, $0.y] } == [1, 2])
+    }
+
     @Test func rejections() {
         #expect(rejected("click 2000 10", w: 1280, h: 800) == "point 2000,10 outside screenshot")
         #expect(rejected("click 10 20 x5") == "click count must be 1-3")

@@ -15,11 +15,12 @@ import sys
 import time
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from typing import Callable, TextIO, Protocol
 
 from ..console import pad, truncate
 from ..act.events import HeldState, OSEvent
-from ..act.executor import ExecResult, type_refusal
+from ..act.executor import ExecResult
 from ..act.focus import FrontApp, bring_to_front
 from ..act.mapping import Mapping
 from ..clock import ActionTiming, SessionClock
@@ -59,7 +60,7 @@ from ..safety.killswitch import KillSwitch
 from ..tasks import TaskStore
 from ..telemetry import Telemetry
 from ..types import Frame
-from ..platforms import resolve_platform
+from .extras import MAX_KEPT, RECALL_LIMIT, Directive, PlannerParser, prompt_section
 from .prompt import build_context, system_prompt
 from .stream_guard import StreamGuard
 
@@ -74,7 +75,7 @@ LET_GO_TIMEOUT_S = 3.0
 # those keys are still the answer; any other key is a takeover.
 ANSWER_KEY = "user key_down"
 ANSWER_GRACE_S = 0.1
-RETURN_KEYCODES = frozenset({0x0D}) if sys.platform == "win32" else frozenset({36, 76})
+RETURN_KEYCODES = frozenset({36, 76})
 # The sink saw a stop after its last await before posting the line: the
 # line was never sent (server/dispatch.py WireSink.execute).
 STOPPED_BEFORE_SEND = "stopped_before_send"
@@ -112,8 +113,7 @@ BACKGROUND_OPENED = (
 
 # Roles that keep keyboard focus once clicked or pressed (Return there
 # submits the field's form or does nothing; it presses no button).
-# "field" and "combobox": the roles the Rust clients (Windows, Linux) report.
-TEXT_ROLES = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "field", "combobox"}
+TEXT_ROLES = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"}
 
 
 def moves_focus(cmd: Command) -> bool:
@@ -171,10 +171,21 @@ def sends_keys(cmd: Command) -> bool:
     return cmd.verb == "hold" and cmd.args.get("key") != "mouse"
 
 
+# A run still getting somewhere at its turn limit goes on this many turns at
+# a time, up to BrainConfig.turn_ceiling (see Brain._goes_on).
+EXTEND_TURNS = 4
+
+
 @dataclass
 class BrainConfig:
     max_turns: int = 6
     max_seconds: float = 120.0
+    # Long tasks: a run whose last turn acted, changed the screen and did not
+    # repeat itself may pass max_turns and max_seconds, EXTEND_TURNS at a
+    # time, up to these. 0: never (the limits above are final). Dry-run and
+    # Guide never go on: nothing they do changes the screen.
+    turn_ceiling: int = 0
+    seconds_ceiling: float = 0.0
     max_tokens: int = 600
     frames_per_turn: int = 1
     app_response_timeout_s: float = 1.5
@@ -198,9 +209,8 @@ class BrainConfig:
     # refused here before the safety gate or the client sees it. A turn that
     # does not ask to inspect ends the run: the user acts next.
     guide: bool = False
-    # The client's OS from session.create: macos, windows or linux. The
-    # planner prompt names ctrl shortcuts instead of cmd off macOS.
-    platform: str | None = None  # None: the brain's own OS (platforms.py)
+    # The client's OS from session.create: macos, or None (platforms.py).
+    platform: str | None = None
     # The client draws every shape, the answer card and ink (capability
     # `draw`). Off: only point and the four v1 ink lines go out; other draw
     # lines are refused here with feedback.
@@ -210,6 +220,14 @@ class BrainConfig:
     draw_visible: bool = False
     # The Compass app client runs the lines: it can `open "Name"` (prompt.py).
     app_client: bool = False
+    # Planner commands handled in the brain (extras.py): confirm and keep,
+    # and shortcut where a system shortcut can reach the system. recall
+    # searches earlier tasks and notes: off where the user keeps no history.
+    extras: bool = True
+    recall: bool = True
+    # The user's standing instructions, and how many notes a turn lists (Config).
+    instructions: str = ""
+    notes_per_turn: int = 5
     # Background mode: input goes to one app's pid, so global shortcuts
     # (Spotlight, Start, the app switcher) never reach the system. They are
     # refused here with feedback, and the rest of that turn is skipped: its
@@ -249,37 +267,17 @@ SYSTEM_COMBOS_MACOS = [
     {"control", "f8"},
 ]
 
-# Shortcuts the system handles, not the app in front, per platform. Key names
-# are the parsed ones: win and super are `cmd`, alt is `option`, ctrl is
-# `control`. control+space is left out on purpose: in an editor it is the
-# app's own completion shortcut.
-GLOBAL_COMBOS = {
-    "macos": [
-        {"cmd", "space"},
-        {"cmd", "option", "space"},
-        {"cmd", "tab"},
-        {"cmd", "shift", "tab"},
-        *SESSION_COMBOS_MACOS,
-        *SYSTEM_COMBOS_MACOS,
-    ],
-    "windows": [
-        {"cmd"},
-        {"cmd", "s"},
-        {"cmd", "r"},
-        {"cmd", "tab"},
-        {"control", "escape"},
-        {"option", "tab"},
-        {"option", "shift", "tab"},
-    ],
-    "linux": [
-        {"cmd"},
-        {"cmd", "space"},
-        {"cmd", "tab"},
-        {"option", "tab"},
-        {"option", "shift", "tab"},
-        {"option", "f2"},
-    ],
-}
+# Shortcuts the system handles, not the app in front. Key names are the
+# parsed ones: alt is `option`, ctrl is `control`. control+space is left out
+# on purpose: in an editor it is the app's own completion shortcut.
+GLOBAL_COMBOS = [
+    {"cmd", "space"},
+    {"cmd", "option", "space"},
+    {"cmd", "tab"},
+    {"cmd", "shift", "tab"},
+    *SESSION_COMBOS_MACOS,
+    *SYSTEM_COMBOS_MACOS,
+]
 
 
 # macOS screenshot chords: cmd+shift+3/4/5 save or (with control) copy
@@ -294,24 +292,23 @@ def chord_keys(keys: list[str]) -> set[str]:
     return out - {"fn", "globe"}
 
 
-def private_drive_shortcut(cmd: Command, platform: str | None = None) -> bool:
-    """True for a `press` Private Drive refuses: a system-wide shortcut, or
-    on macOS a screenshot chord."""
-    if global_shortcut(cmd, platform):
+def private_drive_shortcut(cmd: Command) -> bool:
+    """True for a `press` Private Drive refuses: a system-wide shortcut or a
+    screenshot chord."""
+    if global_shortcut(cmd):
         return True
-    if cmd.verb != "press" or resolve_platform(platform) != "macos":
+    if cmd.verb != "press":
         return False
     keys = chord_keys(cmd.args["keys"])
     return keys in SCREENSHOT_COMBOS
 
 
-def global_shortcut(cmd: Command, platform: str | None = None) -> bool:
-    """True for a `press` of a system-wide shortcut on this platform, such as
-    cmd+space on macOS or win or alt+tab on Windows."""
+def global_shortcut(cmd: Command) -> bool:
+    """True for a `press` of a system-wide shortcut, such as cmd+space."""
     if cmd.verb != "press":
         return False
     keys = chord_keys(cmd.args["keys"])
-    return keys in GLOBAL_COMBOS[resolve_platform(platform)]
+    return keys in GLOBAL_COMBOS
 
 
 def same_app(opened: str, front: str) -> bool:
@@ -353,6 +350,12 @@ class Printer:
 
 def _mono_to_session(clock: SessionClock, mono: float | None) -> float | None:
     return None if mono is None else clock.from_mono(mono)
+
+
+def _today() -> str:
+    """The user's local date and time for the planner: "Sunday 20 December 2026, 14:35"."""
+    now = datetime.now().astimezone()
+    return f"{now:%A} {now.day} {now:%B %Y}, {now:%H:%M}"
 
 
 class FrameSource(Protocol):
@@ -447,6 +450,7 @@ class Brain:
         # line may bring another forward (`_plan`); None = unknown.
         self._plan_app: str | None = None
         self._hold_points: dict[int, tuple[int, int] | None] = {}  # id(hold mouse line) -> where it presses
+        self._must_ask: dict[int, str] = {}  # id(acting line) -> why the planner wants the user asked (extras.py)
         self._held_at: tuple[int, int] | None = None  # where the held mouse button went down
         self._focus_moved_t = 0.0  # monotonic time the last focus-moving line ran
         self._releasing = False  # letting go of a held mouse button as a run ends: the stop checks let it through
@@ -524,6 +528,13 @@ class Brain:
         # right after an action: a video, a ticker, an animated ad.
         self._changing_areas: list[list[int]] = []
         self._repeat_blocked: list[str] = []  # display lines for the stuck result
+        # This run's limits: cfg.max_turns and max_seconds, raised while the
+        # run is getting somewhere (_goes_on). more_time: told the seconds
+        # added, so whoever times the run from outside can wait as long.
+        self._turn_limit = self.cfg.max_turns
+        self._seconds_limit = self.cfg.max_seconds
+        self._turn_moved = False  # the screen changed during the last turn
+        self.more_time: Callable[[float], None] | None = None
 
     # ------------------------------------------------------------------ utils
     def _log(self, type_: str, **fields) -> None:
@@ -544,8 +555,8 @@ class Brain:
             return True
         # Any key pressed while the prompt was open, or a Return or keypad
         # Enter that came up to ANSWER_GRACE_S after it closed (also one that
-        # reads the same time as the close on a 15.6 ms Windows clock). Any
-        # other key at or after the close is a takeover.
+        # reads the same time as the close on a coarse clock). Any other key
+        # at or after the close is a takeover.
         return at < self._answered_t or (keycode in RETURN_KEYCODES and at - self._answered_t < ANSWER_GRACE_S)
 
     def interrupt(self, reason: str = "user input", keycode: int | None = None, at: float | None = None) -> None:
@@ -657,17 +668,17 @@ class Brain:
         if (
             self.cfg.background
             and not self._releasing
-            and (self._refused_turn or global_shortcut(cmd, self.cfg.platform))
+            and (self._refused_turn or global_shortcut(cmd))
         ):
             return True
         if (
             self.cfg.private_drive
             and not self._releasing
-            and (self._refused_turn or private_drive_shortcut(cmd, self.cfg.platform))
+            and (self._refused_turn or private_drive_shortcut(cmd))
         ):
             return True
-        if not self.cfg.guide and not self._releasing and (self._refused_turn or self._type_too_long(cmd)):
-            return True  # a type line too long for this backend, and the rest of its turn
+        if not self.cfg.guide and not self._releasing and self._refused_turn:
+            return True  # the rest of a turn whose earlier line was refused
         return self.cfg.guide and cmd.verb not in GUIDE_VERBS
 
     def _lets_go(self, cmd: Command) -> bool:
@@ -675,15 +686,6 @@ class Brain:
         if cmd.verb != "release":
             return False
         return cmd.args.get("key") != "mouse" or self._held_at is not None or self.gate.mouse_held()
-
-    def _type_too_long(self, cmd: Command) -> str | None:
-        """The refusal for a `type` line longer than the backend types in one
-        line (Windows: `max_type_chars`, public #1260), else None. Refused here,
-        not by the executor, so the run goes on and the model splits the text."""
-        limit = getattr(getattr(self.executor, "backend", None), "max_type_chars", None)
-        if cmd.verb != "type" or limit is None:
-            return None
-        return type_refusal(len(cmd.args.get("text", "")), limit)
 
     def _not_run(self, cmd: Command) -> None:
         """A line that did not run (refused, skipped, denied or failed) was
@@ -703,23 +705,12 @@ class Brain:
                 self.confirmed.append(f"{cmd.as_written} (skipped: an earlier line was refused)")
             else:
                 self._refused_turn = True
-                if (why := self._type_too_long(cmd)) is not None:
-                    n = len(cmd.args.get("text", ""))
-                    self.confirmed.append(f"type ({n} characters) (refused: too long for one type line)")
-                    self.feedback.append(f"{why} The rest of that turn was skipped.")
-                    self.print(f"  REFUSED type of {n} characters: too long for one type line")
-                    self._log("type_too_long", chars=n)
-                    self._finish_timing(timing)
-                    return
                 if self.cfg.private_drive:
                     self.confirmed.append(f"{cmd.as_written} (refused: private mode)")
-                    if resolve_platform(self.cfg.platform) == "macos":
-                        why = (
-                            "in Private mode keys go only to the shared app, so system shortcuts (app search, "
-                            "the app switcher) and screenshots do nothing"
-                        )
-                    else:
-                        why = "in Private mode system shortcuts and screenshots are not sent"
+                    why = (
+                        "in Private mode keys go only to the shared app, so system shortcuts (app search, "
+                        "the app switcher) and screenshots do nothing"
+                    )
                     self.feedback.append(
                         f"{cmd.as_written} refused: {why}. Work inside the shared app. "
                         "The rest of that turn was skipped."
@@ -729,10 +720,9 @@ class Brain:
                     self._finish_timing(timing)
                     return
                 self.confirmed.append(f"{cmd.as_written} (refused: background mode)")
-                can_open = self.cfg.app_client and resolve_platform(self.cfg.platform) == "macos"
                 how = (
                     'To launch or switch to an app write open "App Name".'
-                    if can_open
+                    if self.cfg.app_client
                     else "Work inside the app you are given, or click inside one of its windows."
                 )
                 self.feedback.append(
@@ -1321,6 +1311,7 @@ class Brain:
     ) -> None:
         """Gate and run one line. `plan` is the `_plan(cmd)` the caller made
         for `assessment`; a fast line checked again gets the same keywords."""
+        ask = self._must_ask.pop(id(cmd), None)
         if self._stopping():
             self._not_run(cmd)
             self.confirmed.append(f"{cmd.as_written} (skipped: interrupted)")
@@ -1398,7 +1389,13 @@ class Brain:
                 f"{cmd.as_written} refused: move the pointer to the start point first (move X Y), then hold mouse."
             )
         else:
-            verdict = await self._finalize(cmd, await assessment)
+            assessed = await assessment
+            if ask is not None and assessed.action == "allow" and getattr(self.gate, "confirmations", True):
+                # The planner asked for this one (extras.py `confirm`). It only
+                # ever adds a question, and the words the user reads are ours.
+                assessed = replace(assessed, action="confirm", reason="the planner asked to check this step with you")
+                self._log("planner_confirm", line=cmd.verb, why=ask)
+            verdict = await self._finalize(cmd, assessed)
         timing.extra["verdict"] = verdict.action
         if verdict.fast:
             timing.extra["risk_backend"] = verdict.backend
@@ -1616,6 +1613,49 @@ class Brain:
     def _finish_timing(self, timing: ActionTiming) -> None:
         self.timings.append(timing)
 
+    def _shortcuts(self) -> bool:
+        """`shortcut NAME` is offered where a system shortcut reaches the
+        system: not Background or Private Drive (`refuses`)."""
+        cfg = self.cfg
+        return not (cfg.background or cfg.private_drive or cfg.guide)
+
+    def _directive(self, d: Directive) -> str | None:
+        """Run one brain-only line (extras.py), in the order the model wrote
+        it. Returns the reason when the next acting line of this reply must
+        ask the user first."""
+        self._log("directive", kind=d.kind)
+        if d.kind == "confirm":
+            self.confirmed.append(f"{d.raw} (ok: the next acting line asks the user)")
+            return d.text or "confirm"
+        owner = self.note_task_id
+        if owner is None:
+            active = self.tasks.active()
+            owner = active.id if active else None
+        if d.kind == "keep":
+            self._turn_verbs.add("note")
+            if self.tasks.keep(owner, d.name, d.text, MAX_KEPT):
+                self.confirmed.append(f"{d.raw} ({'ok' if d.text else 'removed'})")
+            else:
+                self.confirmed.append(f"{d.raw} (refused)")
+                self.feedback.append(
+                    f"keep refused: this task already has {MAX_KEPT} kept notes. "
+                    'Replace one, or remove one with keep NAME "".'
+                )
+            return None
+        self._turn_verbs.add("recall")
+        if not self.cfg.recall:
+            self.confirmed.append(f"{d.raw} (refused)")
+            self.feedback.append("recall is off here: the user keeps no history of earlier tasks.")
+            return None
+        found = self.tasks.search(d.text, RECALL_LIMIT)
+        self.confirmed.append(f"{d.raw} (ok, {len(found)} found)")
+        self.feedback.append(
+            f"Recall {d.text!r} (your own earlier tasks and notes, newest first): " + " | ".join(found)
+            if found
+            else f"Recall {d.text!r}: nothing in your earlier tasks and notes."
+        )
+        return None
+
     def _task_cmd(self, cmd: Command) -> None:
         op = cmd.args["op"]
         if op == "add":
@@ -1761,12 +1801,13 @@ class Brain:
             task=self.task,
             frame=frame,
             turn=turn,
-            max_turns=self.cfg.max_turns,
+            max_turns=self._turn_limit,
             held=self.executor.held.describe(),
             confirmed=self.confirmed,
             feedback=self.feedback,
             tasks_summary=self.tasks.summary(),
-            notes=self.tasks.notes(a.id) if a and a.status != "done" else [],  # notes(None) includes every task
+            # notes(None) includes every task
+            notes=self.tasks.notes(a.id, max(10, self.cfg.notes_per_turn)) if a and a.status != "done" else [],
             transcript=self.transcript,
             cursor_px=cursor_px,
             hints=self.hints,
@@ -1776,11 +1817,22 @@ class Brain:
             elements_truncated=bool(table and table.truncated),
             guide=self.cfg.guide,
             app_notes=self.app_notes.for_app(self.notes_app()) if self.app_notes else None,
+            today=_today(),
+            now_t=request_t,
+            instructions=self.cfg.instructions,
+            kept=[] if a and a.status == "done" else self.tasks.kept(a.id if a else None),
+            notes_shown=self.cfg.notes_per_turn,
         )
         context = build_context(**parts)
-        # Private hints (the user's memory) and per-app notes reach the model but never the run log.
+        # Private hints (the user's memory), per-app notes and the user's
+        # standing instructions reach the model but never the run log.
         logged = build_context(
-            **{**parts, "hints": [h for h in self.hints if h not in self.private_hints], "app_notes": None}
+            **{
+                **parts,
+                "hints": [h for h in self.hints if h not in self.private_hints],
+                "app_notes": None,
+                "instructions": "",
+            }
         )
         self.feedback = []
         images = list(frames) + self.extra_images
@@ -1796,6 +1848,9 @@ class Brain:
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
         )
+        extras = self.cfg.extras and not self.cfg.guide
+        if extras:
+            prompt += prompt_section(shortcuts=self._shortcuts(), recall=self.cfg.recall)
         messages = [Message("system", prompt), Message("user", context)]
         self.print(
             f"turn {turn}: frame #{frame.seq} age {1000 * (request_t - obs_t):.0f} ms, "
@@ -1811,7 +1866,14 @@ class Brain:
             elements=len(table) if table else 0,
         )
 
-        parser = LineParser(width=frame.width, height=frame.height, space=self.space, elements=table if table else None)
+        parser = PlannerParser(
+            width=frame.width,
+            height=frame.height,
+            space=self.space,
+            elements=table if table else None,
+            extras=extras,
+            shortcuts=self._shortcuts(),
+        )
         queue: asyncio.Queue = asyncio.Queue()
         n_cmds = 0
         watchers: list[asyncio.Task] = []
@@ -1853,9 +1915,10 @@ class Brain:
         # skipped like lines after `done`; the turn goes on.
         rejected = False
         skipped: list[str] = []
+        asking: str | None = None  # a `confirm` line waiting for the acting line after it
 
         def handle(parsed: list, now: float, ls: float | None) -> None:
-            nonlocal n_cmds, done_queued, rejected
+            nonlocal n_cmds, done_queued, rejected, asking
             pt = getattr(self.provider, "timing", None)
             headers_t = _mono_to_session(self.clock, getattr(pt, "headers_at", None))
             for p in parsed:
@@ -1875,6 +1938,17 @@ class Brain:
                     self._log("rejected", raw=p.raw, reason=p.reason)
                     rejected = True
                     continue
+                if isinstance(p, Directive):
+                    n_cmds += 1
+                    self._turn_commands = n_cmds
+                    self.print(f"cmd {turn}.{n_cmds}  {p.raw}")
+                    why = self._directive(p)
+                    if why is not None:
+                        asking = why
+                    continue
+                if asking is not None and p.verb in MUTATING:
+                    self._must_ask[id(p)] = asking
+                    asking = None
                 n_cmds += 1
                 self._turn_commands = n_cmds  # a line went to the dispatcher: this turn is never planned again
                 t = ActionTiming(
@@ -1989,6 +2063,7 @@ class Brain:
             ttft_ms=ttft,
             input_tokens=getattr(pt, "input_tokens", None),
             output_tokens=getattr(pt, "output_tokens", None),
+            cached_tokens=getattr(pt, "cached_tokens", None),
             repeated_chunks=guard.repeats,
             reordered_chunks=guard.reordered,
             restarts=guard.restarts,
@@ -1999,6 +2074,11 @@ class Brain:
                 f"The {len(skipped)} line(s) after the rejected line did not run: {shown}. "
                 "Look at the new screenshot and plan from there."
             )
+        if asking is not None:
+            self.feedback.append(
+                "confirm had no acting line after it in the same reply, so nothing was asked. "
+                "Write confirm and the step it is for in one reply."
+            )
         if n_cmds == 0 and not cut and not skipped:
             self.feedback.append("Your last reply had no valid command lines. Reply with commands only.")
             if parser.prose:
@@ -2007,6 +2087,33 @@ class Brain:
         # fill in clocks, and the loop waits for the screen to react itself.
         # The dispatcher may have stopped after the provider's last chunk.
         return n_cmds, stopped or self.killswitch.stopped
+
+    def _goes_on(self, turn: int, elapsed: float) -> bool:
+        """After a turn that leaves the run at a limit (no turn left, or less
+        than a turn's worth of its seconds): raise both limits by
+        EXTEND_TURNS turns' worth when the run is getting somewhere, up to
+        the ceilings. Getting somewhere: this turn acted, the screen changed
+        during it, nothing was refused and it did not repeat the turn before.
+        A run that is stuck, idle or only talking stops where it always did."""
+        cfg = self.cfg
+        per_turn = cfg.max_seconds / max(1, cfg.max_turns)
+        if turn < self._turn_limit and self._seconds_limit - elapsed >= per_turn:
+            return False  # not at a limit yet
+        turns = max(self._turn_limit, min(cfg.turn_ceiling, self._turn_limit + EXTEND_TURNS))
+        seconds = max(self._seconds_limit, min(cfg.seconds_ceiling, self._seconds_limit + EXTEND_TURNS * per_turn))
+        if cfg.dry_run or cfg.guide or (turns == self._turn_limit and seconds == self._seconds_limit):
+            return False
+        if turn >= turns:
+            return False  # more seconds alone do not buy another turn
+        if not (self._turn_mutated and self._turn_moved and not self._refused_turn and self._repeat_streak == 0):
+            return False
+        added = seconds - self._seconds_limit
+        self._turn_limit, self._seconds_limit = turns, seconds
+        self.print(f"still getting somewhere after turn {turn}: going on, up to turn {turns}")
+        self._log("extended", turn=turn, turns=turns, seconds=seconds)
+        if added > 0 and self.more_time is not None:
+            self.more_time(added)
+        return True
 
     def _asked(self) -> bool:
         """This turn said something and did nothing else: no action, no wait,
@@ -2201,7 +2308,7 @@ class Brain:
 
     def _moved_since_mutation(self, client_t: float | None) -> bool:
         """The ring counted a changed frame since the last click or Return.
-        Counted, not timed: a coarse clock (Windows) can stamp the frame that
+        Counted, not timed: a coarse clock can stamp the frame that
         shows the change with the input's own time, and a client's frame can
         arrive before the input's acknowledgement.
 
@@ -2368,12 +2475,13 @@ class Brain:
         turn = 0
         reread = False  # this turn was already planned again after an unreadable reply (#1060)
         blip_retried = False  # this turn was already planned again after a model blip
-        while turn < self.cfg.max_turns:
+        self._turn_limit, self._seconds_limit = self.cfg.max_turns, self.cfg.max_seconds
+        while turn < self._turn_limit:
             if self.killswitch.stopped:
                 result.status = "stopped"
                 result.summary = self.killswitch.reason or "stopped"
                 break
-            if self.clock.now() - start > self.cfg.max_seconds:
+            if self.clock.now() - start > self._seconds_limit:
                 result.status = "timeout"
                 break
             if self.interrupted.is_set():
@@ -2385,7 +2493,10 @@ class Brain:
                 while self.user_idle and self.user_idle() < 1.5 and not self.killswitch.stopped:
                     await asyncio.sleep(0.1)
                 self.interrupted.clear()
-                self.feedback.append("The user interrupted; re-check the screen before acting.")
+                self.feedback.append(
+                    "The user interrupted. Earlier commands may already have taken effect: decide from this "
+                    "screenshot what to do next, and do not repeat them blindly."
+                )
             if (why := await self._wait_frames()) is not None:
                 result.status, result.error = "error", f"the app stopped sending the screen: {why}"
                 self.print(f"stopped: {result.error}")
@@ -2409,6 +2520,7 @@ class Brain:
             self._turn_strokes = self._stroke_points = 0
             self._stroke_capped = False
             self._turn_verbs = set()
+            self._must_ask.clear()
             self._turn_actions, self._repeat_blocked = [], []
             changes0 = getattr(self.ring, "changes", None)
             self._model_failed = False
@@ -2521,7 +2633,7 @@ class Brain:
                     )
                     if self._after_repeat(changes0, result):
                         break
-                    if turn < self.cfg.max_turns:
+                    if turn < self._turn_limit:
                         self._done_summary = None
                         continue
                     result.status, result.summary = "unverified", summary
@@ -2544,7 +2656,7 @@ class Brain:
                     # attempt before a retry, including a skipped last turn.
                     if not self.cfg.dry_run and self._after_repeat(changes0, result):
                         break
-                    if not self.cfg.dry_run and turn < self.cfg.max_turns:
+                    if not self.cfg.dry_run and turn < self._turn_limit:
                         self.print(f"not done yet: step_done p={p:.2f} < {self.cfg.done_threshold}, continuing")
                         self.feedback.append(
                             f"Verifier thinks the task is not done yet (p={p:.2f}). Check the screen and continue."
@@ -2565,6 +2677,8 @@ class Brain:
             await self._settle()
             if self._after_repeat(changes0, result):
                 break
+            self._turn_moved = changes0 is not None and getattr(self.ring, "changes", changes0) > changes0
+            self._goes_on(turn, self.clock.now() - start)
         result.turns = turn
         # Clocks still waiting for a screen change are not worth waiting for.
         for w in self._watchers:

@@ -89,6 +89,9 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         # pick (safety/egress.py).
         "allowed_providers",
         "allowed_deciders",
+        # Text that goes into the planner prompt as the user's own words: a
+        # cloned repo's config must not be able to speak for the user.
+        "instructions",
         "risk_check",
         "risk_threshold",
         "risk_timeout_s",
@@ -179,7 +182,13 @@ def check_base_url(vendor: str, url: str) -> None:
 # more than six turns: 4 of 14 real Drive runs stopped at 6 before finishing.
 # The repeat detector and Esc twice still stop a run that goes nowhere.
 DEFAULT_MAX_TURNS = 6
+MAX_INSTRUCTIONS_CHARS = 1500  # the user's standing instructions (Config.instructions)
 DRIVE_MAX_TURNS = 10
+# Long tasks: a run that reaches its limit while each turn still acts and
+# changes the screen goes on, up to this many turns and seconds. A run that
+# stalls, repeats itself or only talks stops at the limits above, as before.
+LONG_TASK_TURNS = 30
+LONG_TASK_SECONDS = 600.0
 
 
 @dataclass
@@ -204,7 +213,22 @@ class Config:
     # file, COMPASS_MAX_TURNS or --max-turns, is used in every mode.
     max_turns: int = 0
     max_seconds: float = 120.0
+    # How far a run that keeps getting somewhere may go past the mode's
+    # limits (ceilings_for). 0 turns: never go on. A max_turns the user set
+    # is final too.
+    long_task_turns: int = LONG_TASK_TURNS
+    long_task_seconds: float = LONG_TASK_SECONDS
     max_tokens: int = 600
+    # The planner's sampling temperature. Below 0: each adapter's own default
+    # (some models refuse the setting, so it is sent only when you set it).
+    temperature: float = -1.0
+    # How many of the task's newest notes the planner is shown each turn.
+    notes_per_turn: int = 5
+    # Standing instructions for every request, in your own words ("answer in
+    # French", "never close my editor"). They are sent to the planner with
+    # each request and never override the safety rules or confirmations.
+    # User config or COMPASS_INSTRUCTIONS only (CWD_CONFIG_UNTRUSTED).
+    instructions: str = ""
     frames_per_turn: int = 1
     app_response_timeout_s: float = 1.5
     coordinate_space: str = "auto"  # how the planner writes X Y: auto (per provider) | pixels | norm1000
@@ -351,10 +375,22 @@ class Config:
             return self.max_turns
         return DRIVE_MAX_TURNS if mode == "drive" else DEFAULT_MAX_TURNS
 
+    def ceilings_for(self, mode: str) -> tuple[int, float]:
+        """(turns, seconds) a run in `mode` may reach while it keeps getting
+        somewhere, or (0, 0.0) when its limits are final: the user set
+        max_turns, long tasks are off, or the mode changes nothing on screen
+        (dry-run, guide)."""
+        if self.max_turns > 0 or self.long_task_turns <= 0 or mode in ("dry-run", "guide"):
+            return 0, 0.0
+        return max(self.long_task_turns, self.turns_for(mode)), max(self.long_task_seconds, self.max_seconds)
+
     def public_dict(self) -> dict[str, Any]:
         """Config for logs. Contains env var names only, never values."""
         out = {f.name: getattr(self, f.name) for f in fields(self)}
         out["named"] = sorted(self.named)  # JSON has no sets
+        if self.instructions:
+            # The user's own words stay out of logs, like their notes: only the size.
+            out["instructions"] = f"<{len(self.instructions)} characters>"
         return out
 
 
@@ -554,7 +590,7 @@ def load_config(
         elif p.stat().st_size > MAX_CONFIG_BYTES:
             raise ConfigError(f"cannot read config {p}: larger than {MAX_CONFIG_BYTES} bytes")
         try:
-            # Windows PowerShell 5.1 writes a leading BOM with -Encoding UTF8.
+            # Some editors write a leading BOM.
             data = tomllib.loads(p.read_bytes().decode("utf-8-sig"))
             if path is None and p == CWD_CONFIG:
                 data = _only_adds_exclusions(cfg, _untrusted(data))
@@ -593,8 +629,25 @@ def load_config(
         raise ConfigError(
             "max_turns must be 0 (the mode's default) or more (check --max-turns, COMPASS_MAX_TURNS or the config file)"
         )
+    if cfg.long_task_turns < 0:
+        raise ConfigError(
+            "long_task_turns must be 0 (never go past the turn limit) or more "
+            "(check COMPASS_LONG_TASK_TURNS or the config file)"
+        )
     if cfg.frames_per_turn < 1:
         raise ConfigError("frames_per_turn must be at least 1 (check COMPASS_FRAMES_PER_TURN or the config file)")
+    if cfg.temperature > 2:
+        raise ConfigError(
+            "temperature must be 2 or less, or below 0 for the model's default "
+            "(check COMPASS_TEMPERATURE or the config file)"
+        )
+    if not 0 <= cfg.notes_per_turn <= 50:
+        raise ConfigError("notes_per_turn must be between 0 and 50 (check COMPASS_NOTES_PER_TURN or the config file)")
+    if len(cfg.instructions) > MAX_INSTRUCTIONS_CHARS:
+        raise ConfigError(
+            f"instructions takes at most {MAX_INSTRUCTIONS_CHARS} characters "
+            "(check COMPASS_INSTRUCTIONS or the config file)"
+        )
     cfg.stt_early = str(cfg.stt_early).strip().lower()
     if cfg.stt_early not in ("on", "off"):
         raise ConfigError("stt_early must be on or off (check COMPASS_STT_EARLY or the config file)")

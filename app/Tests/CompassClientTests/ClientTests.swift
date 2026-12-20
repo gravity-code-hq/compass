@@ -633,6 +633,33 @@ import Testing
         #expect(ex.held.isEmpty && ex.pressedAt == nil)
     }
 
+    /// A timed drag can take 10 s. Esc twice must not wait for it: the drag
+    /// stops at its next step and the button goes up where it went down.
+    @Test func aStopEndsALongDragBetweenTwoSteps() throws {
+        final class StoppingPoster: EventPoster {
+            var log: [OSEvent] = []
+            var onThirdDrag: (() -> Void)?
+            func post(_ e: OSEvent, to target: PostTarget) throws {
+                log.append(e)
+                if log.filter({ $0.kind == .mouseDrag }).count == 3 { onThirdDrag?(); onThirdDrag = nil }
+            }
+        }
+        let poster = StoppingPoster()
+        let ex = Executor(mode: .drive, poster: poster)
+        poster.onThirdDrag = { ex.interrupt() }  // the stop arrives mid-drag (any thread)
+        let m = Mapping(shotW: 100, shotH: 100, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 100, heightPt: 100, scale: 1))
+        let drag = try #require(CommandParser.parse("drag 10 10 90 10 90 90 ms=6000", width: 100, height: 100)?.command)
+        let out = ex.execute(drag, mapping: m)
+        #expect(!out.ok && out.error == "interrupted")
+        #expect(out.planned.filter { $0.kind == .mouseDrag }.count == 500)  // what it would have posted
+        let moved = poster.log.filter { $0.kind == .mouseDrag }
+        #expect(moved.count == 4)  // three steps, then back to where the button went down
+        #expect(poster.log.last?.kind == .mouseUp && poster.log.last?.x == 10.5 && poster.log.last?.y == 10.5)
+        #expect(ex.held.isEmpty && ex.pressedAt == nil)
+        // The next command runs as usual: an old stop does not end it.
+        #expect(ex.execute(.drag(x1: 10, y1: 10, x2: 20, y2: 10), mapping: m).ok)
+    }
+
     @Test func aReleaseLineStillLetsGoWhereThePointerIs() {
         // `release mouse` and `release all` from the brain end a drag where
         // it was taken: only a stop goes back.

@@ -31,14 +31,6 @@ from compass.safety.gate import SafetyGate
 from compass.safety.killswitch import KillSwitch
 from compass.server.session import Session
 from compass.types import Frame
-from brain_host import as_brain_host
-
-
-@pytest.fixture(autouse=True)
-def _mac_brain(monkeypatch):
-    # The gates in this file name macOS: the brain reads key names like a Mac
-    # on every runner (tests/conftest.py).
-    as_brain_host(monkeypatch, "macos")
 
 
 W, H = 400, 300

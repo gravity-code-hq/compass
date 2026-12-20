@@ -6,7 +6,7 @@ import re
 from typing import AsyncIterator, Sequence
 
 from ..redact import redact_provider_text
-from ._http import sse_json
+from ._http import Pooled, chosen_temperature, sse_json
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
 
 
@@ -84,7 +84,7 @@ def _drop_thinking_for_retry(payload: dict, exc: ProviderError) -> bool:
     return payload["generationConfig"].pop("thinkingConfig", None) is not None
 
 
-class GeminiProvider:
+class GeminiProvider(Pooled):
     supports_images = True
     supports_audio_in = True  # via inline audio parts; the MVP streams text only
     # Gemini writes points on a 0-1000 grid whatever the prompt asks; the brain
@@ -114,6 +114,8 @@ class GeminiProvider:
         headers = {"x-goog-api-key": self._key, "content-type": "application/json"}
         self.timing = StreamTiming()
         payload = build_payload(messages, images, max_tokens, self.thinking)
+        if (temperature := chosen_temperature(self)) is not None:
+            payload["generationConfig"]["temperature"] = temperature
         retried = False
         while True:
             yielded = False
@@ -147,6 +149,8 @@ class GeminiProvider:
                     if usage:
                         self.timing.input_tokens = usage.get("promptTokenCount")
                         self.timing.output_tokens = usage.get("candidatesTokenCount")
+                        if isinstance(usage.get("cachedContentTokenCount"), int):
+                            self.timing.cached_tokens = usage["cachedContentTokenCount"]
             except ProviderError as exc:
                 if not yielded and _drop_thinking_for_retry(payload, exc):
                     retried = True

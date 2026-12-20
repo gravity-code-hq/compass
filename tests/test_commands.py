@@ -1,4 +1,4 @@
-from compass.commands import Command, LineParser, Rejected, parse_all, parse_line
+from compass.commands import Command, LineParser, Rejected, format_command, parse_all, parse_line
 
 
 def cmd(line, **kw):
@@ -20,6 +20,35 @@ def test_cut_off_quoted_text_is_rejected():
     assert cmd(r'type "say \"hi\""').args == {"text": 'say "hi"'}
     assert cmd("say 'it's fine'").args == {"text": "it's fine"}
     assert cmd("say don't stop").args == {"text": "don't stop"}
+
+
+def test_drag_takes_waypoints_and_a_duration():
+    assert cmd("drag 1 2 3 4 5 6").args == {"x1": 1, "y1": 2, "x2": 5, "y2": 6, "via": [[3, 4]]}
+    timed = cmd("drag 1 2 3 4 5 6 7 8 ms=400")
+    assert timed.args == {"x1": 1, "y1": 2, "x2": 7, "y2": 8, "via": [[3, 4], [5, 6]], "ms": 400}
+    assert cmd("drag 1 2 3 4 MS=250").args == {"x1": 1, "y1": 2, "x2": 3, "y2": 4, "ms": 250}
+    assert cmd("drag(1, 2, 3, 4, 5, 6, ms=300)").args["ms"] == 300
+    # Anything else after the first four numbers is ignored, as it always was.
+    assert cmd("drag 1 2 3 4 left").args == {"x1": 1, "y1": 2, "x2": 3, "y2": 4}
+    assert cmd("drag 1 2 3 4 5 6 slowly").args == {"x1": 1, "y1": 2, "x2": 3, "y2": 4}
+    assert parse_line("drag 1 2 3 4 5").reason == "drag needs X Y pairs: an odd number of coordinates"
+    assert parse_line("drag 1 2 3 4 ms=0").reason == "drag ms must be 1-10000"
+    assert parse_line("drag 1 2 3 4 ms=10001").reason == "drag ms must be 1-10000"
+    assert parse_line("drag 1 2 3 4 x ms=5").reason == "drag needs X Y pairs before ms=N"
+    assert parse_line("drag 1 2 3 4 500 6", width=100, height=100).reason == "drag point outside screenshot"
+    # The new forms are ASCII only, so every parser reads the same lines: a
+    # digit of another script, or ſ for s, is "anything else".
+    for junk in ("ms=٣", "mſ=250", "٥ ٦"):
+        assert parse_line(f"drag 1 2 3 4 {junk}").args == {"x1": 1, "y1": 2, "x2": 3, "y2": 4}
+    assert parse_line("drag 1 2 3 4 ٥ ٦ ms=300").reason == "drag needs X Y pairs before ms=N"
+    forty = " ".join(f"{i} {i}" for i in range(40))
+    assert len(cmd(f"drag {forty}").args["via"]) == 38
+    assert parse_line(f"drag {forty} 40 40").reason == "drag takes at most 40 points"
+    # On the 0-1000 grid every point is converted, and the line is rewritten in pixels.
+    (grid,) = parse_all("drag 0 0 500 500 1000 1000 ms=300\n", width=200, height=100, space="norm1000")
+    assert grid.args == {"x1": 0, "y1": 0, "x2": 199, "y2": 99, "via": [[100, 50]], "ms": 300}
+    assert grid.raw == "drag 0 0 100 50 199 99 ms=300" and format_command(grid) == grid.raw
+    assert format_command(cmd("drag 1 2 3 4")) == "drag 1 2 3 4"
 
 
 def test_basic_verbs():

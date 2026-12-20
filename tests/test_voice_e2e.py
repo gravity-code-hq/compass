@@ -21,7 +21,6 @@ from compass.audio.utterance import clean_transcript, heard_speech, is_stop
 from compass.config import Config
 from compass.providers.fake import FakeProvider
 
-from brain_host import as_brain_host
 
 FIX = Path(__file__).parent / "fixtures" / "voice"
 SCRIPT = 'click 100 50\ntype "hello"\nsay "I typed hello"\ndone "typed hello"\n'
@@ -252,7 +251,6 @@ def test_spoken_request_reaches_the_planner_and_the_fixture(lang, cloud, monkeyp
     """Check 1 and 3: the transcript becomes the task, the planner gets it,
     the fixture gets the planned actions, the reply comes back as `say`, and
     nothing leaves the Mac."""
-    as_brain_host(monkeypatch, "macos")
     cloud.text = RECORDED[f"{lang}_open_type"]
 
     async def body(c, created, planner):
@@ -277,7 +275,6 @@ def test_spoken_request_reaches_the_planner_and_the_fixture(lang, cloud, monkeyp
 
 @pytest.mark.parametrize("lang", ["en", "fr", "ar"])
 def test_spoken_stop_when_idle_plans_nothing(lang, cloud, monkeypatch):
-    as_brain_host(monkeypatch, "macos")
     cloud.text = RECORDED[f"{lang}_stop"]
 
     async def body(c, created, planner):
@@ -293,7 +290,6 @@ def test_spoken_stop_when_idle_plans_nothing(lang, cloud, monkeypatch):
 def test_stop_mid_task_stops_before_the_next_command(how, cloud, monkeypatch):
     """Check 4: the first command waits for its ack; a spoken "stop" (or Esc
     twice) then ends the task and no later command comes down."""
-    as_brain_host(monkeypatch, "macos")
     lang = how.removeprefix("voice-") if how != "esc" else "en"
     cloud.text = RECORDED[f"{lang}_open_type"]
 
@@ -321,7 +317,6 @@ def test_stop_mid_task_stops_before_the_next_command(how, cloud, monkeypatch):
 def test_noise_starts_nothing_and_the_session_still_answers(name, cloud, monkeypatch):
     """Check 5: silence is not even transcribed; a cough's "[gunshot]" plans
     nothing. Both say "No speech heard", and the next request still runs."""
-    as_brain_host(monkeypatch, "macos")
     cloud.text = RECORDED[name]
 
     async def body(c, created, planner):
@@ -342,7 +337,6 @@ def test_noise_starts_nothing_and_the_session_still_answers(name, cloud, monkeyp
 def test_a_very_fast_speaker_does_not_crash_the_session(cloud, monkeypatch):
     """Check 5: the service mishears a 480 wpm request; it is planned like any
     other request (push to talk is addressed to Compass) and nothing breaks."""
-    as_brain_host(monkeypatch, "macos")
     cloud.text = RECORDED["en_fast"]
 
     async def body(c, created, planner):
@@ -355,7 +349,6 @@ def test_a_very_fast_speaker_does_not_crash_the_session(cloud, monkeypatch):
 
 
 def test_cloud_speech_names_openai_and_sends_the_audio_once(cloud, monkeypatch):
-    as_brain_host(monkeypatch, "macos")
     from compass.cli import voice_check
 
     cloud.text = RECORDED["en_open_type"]

@@ -109,8 +109,6 @@ _CONFIG_VARS = ("CLAUDE_CONFIG_DIR",)  # where a CLI keeps its own settings; nev
 
 def find(cli: AgentCLI, env: dict[str, str] | None = None, home: Path | None = None) -> str | None:
     """Absolute path to a trusted `cli.binary`, or None. Looks only; never installs."""
-    if chatgpt.ownership_issue():
-        return None
     env = os.environ if env is None else env
     if cli.id == "codex":
         return chatgpt.find_codex(None, env=env, home=home)
@@ -144,11 +142,7 @@ def run_status(argv: list[str], env: dict[str, str], cwd: str, timeout: float = 
         out, _ = p.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         try:
-            # Windows has neither killpg nor SIGKILL: stop the CLI itself.
-            if hasattr(os, "killpg") and hasattr(signal, "SIGKILL"):
-                os.killpg(p.pid, signal.SIGKILL)
-            else:
-                p.kill()
+            os.killpg(p.pid, signal.SIGKILL)
         except OSError:
             p.kill()
         try:

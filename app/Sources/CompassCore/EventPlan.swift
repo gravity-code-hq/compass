@@ -80,6 +80,31 @@ public enum EventPlanner {
 
     public enum PlanError: Error, Equatable { case noMapping }
 
+    /// A drag moves in steps: `dragStepCount` per leg with `dragStepMs`
+    /// between them. A timed drag (`ms=N`) shares one step per `dragStepMs`
+    /// of its time between the legs by their length, so the pointer keeps one
+    /// speed along the path; every leg gets at least one step (each waypoint
+    /// is reached exactly) and the whole drag at most `maxDragSteps`.
+    /// Mirrors `drag_steps` in act/events.py.
+    public static let dragStepCount = 8
+    public static let dragStepMs = 12
+    public static let maxDragSteps = 600
+
+    /// (steps for each leg of `path`, pause after each step in ms).
+    public static func dragSteps(_ path: [(Double, Double)], ms: Int?) -> (steps: [Int], pause: Int) {
+        let legs = path.count - 1
+        guard let ms else { return (Array(repeating: dragStepCount, count: legs), dragStepMs) }
+        let lengths = (0..<legs).map { i -> Double in
+            let (dx, dy) = (path[i + 1].0 - path[i].0, path[i + 1].1 - path[i].1)
+            return (dx * dx + dy * dy).squareRoot()
+        }
+        let total = lengths.reduce(0, +)
+        let budget = min(maxDragSteps, max(legs, ms / dragStepMs))
+        // floor(x + 0.5), as in events.py: never the platform's own rounding.
+        let steps = lengths.map { total > 0 ? max(1, Int((Double(budget) * $0 / total + 0.5).rounded(.down))) : 1 }
+        return (steps, max(1, ms / steps.reduce(0, +)))
+    }
+
     /// Translate one command into OS events. Mutates `held` for hold/release.
     public static func plan(_ cmd: Command, mapping: Mapping?, held: inout HeldState) throws -> [OSEvent] {
         let f = held.flags
@@ -103,15 +128,20 @@ public enum EventPlanner {
             return evs
         case .double(let x, let y):
             return try plan(.click(x: x, y: y, button: .left, count: 2), mapping: mapping, held: &held)
-        case .drag(let x1, let y1, let x2, let y2):
-            let (ax, ay) = try g(x1, y1)
-            let (bx, by) = try g(x2, y2)
+        case .drag(let x1, let y1, let x2, let y2, let via, let ms):
+            let path = try ([DragPoint(x: x1, y: y1)] + via + [DragPoint(x: x2, y: y2)]).map { try g($0.x, $0.y) }
+            let (ax, ay) = path[0]
+            let (bx, by) = path[path.count - 1]
             var evs = [OSEvent(.mouseMove, x: ax, y: ay, flags: f), OSEvent(.mouseDown, x: ax, y: ay, flags: f), OSEvent(.sleep, ms: 50)]
-            let steps = 8
-            for i in 1...steps {
-                let t = Double(i) / Double(steps)
-                evs.append(OSEvent(.mouseDrag, x: ax + (bx - ax) * t, y: ay + (by - ay) * t, flags: f))
-                evs.append(OSEvent(.sleep, ms: 12))
+            let (steps, pause) = dragSteps(path, ms: ms)
+            for (leg, n) in steps.enumerated() {
+                let (px, py) = path[leg]
+                let (qx, qy) = path[leg + 1]
+                for i in 1...n {
+                    let t = Double(i) / Double(n)
+                    evs.append(OSEvent(.mouseDrag, x: px + (qx - px) * t, y: py + (qy - py) * t, flags: f))
+                    evs.append(OSEvent(.sleep, ms: pause))
+                }
             }
             evs.append(OSEvent(.mouseUp, x: bx, y: by, flags: f))
             return evs

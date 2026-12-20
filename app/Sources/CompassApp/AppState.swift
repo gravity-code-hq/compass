@@ -57,6 +57,8 @@ enum TaskBook {
     static func update(_ t: TaskUpdated, session: String?, mode: String, in tasks: inout [TaskRecord], now: Date = Date()) {
         let key = run(session: session, task: t.task_id)
         if let i = tasks.firstIndex(where: { $0.run == key }) {
+            // A request that waited in the queue starts now, not when it was asked.
+            if tasks[i].state == "queued", t.state == "active" { tasks[i].started = now }
             tasks[i].state = t.state
             tasks[i].title = t.title
             if let n = t.notes { tasks[i].notes = n }
@@ -67,6 +69,13 @@ enum TaskBook {
                                     mode: mode, notes: t.notes ?? []), at: 0)
         }
         tasks = retainingHistory(tasks, session: session)
+    }
+
+    /// The user's request first seen as queued: it was sent while a task
+    /// runs and waits behind it. (A task the model adds to its own list is
+    /// queued too, but its origin is "model".)
+    static func joinsQueue(_ t: TaskUpdated, session: String?, in tasks: [TaskRecord]) -> Bool {
+        t.state == "queued" && t.origin == "user" && !tasks.contains { $0.run == run(session: session, task: t.task_id) }
     }
 
     /// Keep the newest 200 finished records and this session's unfinished
@@ -1435,6 +1444,8 @@ final class AppState: ObservableObject {
     // MARK: - Task bookkeeping
 
     func taskUpdated(_ t: TaskUpdated) {
+        // A request sent while a task runs waits its turn: say so, once.
+        if TaskBook.joinsQueue(t, session: brainSession, in: tasks) { overlay.model.say(CompanionNotice.queued) }
         TaskBook.update(t, session: brainSession, mode: effectiveMode.rawValue, in: &tasks)
         // Task ids restart with each brain session; this set is cleared on connect.
         if MemoryPolicy.remembers(t, memoryOn: companion.memoryEnabled, firstRun: forcedMode != nil),

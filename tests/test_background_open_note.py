@@ -17,7 +17,6 @@ from io import BytesIO
 import pytest
 from PIL import Image
 
-from brain_host import as_brain_host
 from compass.config import Config
 from compass.server import Hub
 from compass.server.session import HEADER
@@ -53,7 +52,6 @@ async def send(ws, kind, **data):
 async def run(mode, observed, monkeypatch):
     """One task: the model opens Safari, then says done. The client answers
     the open with `observed`. Returns what the model was told each turn."""
-    as_brain_host(monkeypatch, "macos")
     planner = Planner(['open "Safari"\n', 'done "Safari is open"\n'])
     monkeypatch.setattr("compass.server.session.get_provider", lambda *a, **k: planner)
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")  # never used: the stub plans

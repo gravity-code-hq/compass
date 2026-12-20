@@ -9,7 +9,6 @@ import pytest
 from PIL import Image
 from mcp.shared.memory import create_connected_server_and_client_session
 
-from brain_host import as_brain_host
 from ws_test_server import APP_OWNER_TOKEN, owner_fields, socket_dir, ws_connection
 
 from compass.config import Config
@@ -138,7 +137,6 @@ def test_nack_stops_pending_and_requires_fresh_frame():
 
 
 def test_held_modifier_runs_without_confirmation_but_delete_asks(monkeypatch):
-    as_brain_host(monkeypatch, "macos")
 
     async def run():
         async with client("background") as (ws, s):
@@ -175,7 +173,6 @@ def test_confirmations_off_never_asks():
 
 
 def test_consent_confirmation_and_revocation(monkeypatch):
-    as_brain_host(monkeypatch, "macos")
 
     async def run():
         async with client() as (ws, s):
@@ -451,7 +448,6 @@ def test_fallback_starts_capture_and_simulates(monkeypatch, tmp_path):
 
 
 def test_confirmation_approval_and_task_events(monkeypatch):
-    as_brain_host(monkeypatch, "macos")
     # A background task needs a non-scripted planner (fake: runs in dry-run only),
     # so stand one in under a real-looking spec.
     monkeypatch.setattr("compass.server.session.get_provider", lambda *_: FakeProvider())

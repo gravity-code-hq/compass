@@ -11,7 +11,6 @@ from compass.elements import parse_table
 from compass.live.resolve import match_ax
 from compass.safety.gate import SafetyGate
 
-from brain_host import as_brain_host
 
 
 def _table(elements):
@@ -75,7 +74,6 @@ RISKY = "Delete account? This cannot be undone."
 def _verdict(monkeypatch, **extra):
     el = {"n": 1, "role": "AXButton", "title": "OK", "layer": "popover", "x": 300, "y": 400, "w": 80, "h": 20, **extra}
     t = _table([el])
-    as_brain_host(monkeypatch, "macos")
 
     async def go():
         gate = SafetyGate(FakeDecider({"risk": 0}), platform="macos")

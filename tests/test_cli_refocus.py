@@ -21,7 +21,6 @@ from compass.commands import parse_line
 from compass.decide.fake import FakeDecider
 from compass.elements import parse_table
 
-from brain_host import as_brain_host
 from test_elements import FIELD, payload
 from test_stop_before_send import build, dispatch
 
@@ -31,7 +30,6 @@ BUNDLES = {TARGET: "com.example.A", TERMINAL: "com.example.terminal", OTHER: "co
 
 @pytest.fixture(autouse=True)
 def macos_brain(monkeypatch):
-    as_brain_host(monkeypatch, "macos")
     # _retarget reads the front app once after a click, without waiting.
     monkeypatch.setattr(loop, "RETARGET_WAIT_S", 0.0)
 

@@ -28,20 +28,13 @@ from compass.clock import SessionClock
 from compass.commands import parse_line
 from compass.decide.fake import FakeDecider
 from compass.elements import parse_table
-from coarse_clock import as_windows_clock
 from compass.providers.fake import FakeProvider
 from compass.safety.gate import AX_FOCUS_FAILED, SafetyGate
 from compass.safety.killswitch import KillSwitch
 from compass.types import Frame
 
-from brain_host import as_brain_host
 from test_brain import DISPLAY
 from test_elements import FIELD, payload
-
-
-@pytest.fixture(autouse=True)
-def macos_brain(monkeypatch):
-    as_brain_host(monkeypatch, "macos")  # the gate below is a macOS gate
 
 
 class Gate(SafetyGate):
@@ -244,11 +237,8 @@ def test_the_kill_switch_or_a_mouse_takeover_during_the_prompt_still_skips(reaso
     assert ks.stopped if stop else brain.interrupted.is_set()
 
 
-@pytest.mark.parametrize("clock", ["fine", "windows"])
 @pytest.mark.parametrize("keycode", sorted(RETURN_KEYCODES))
-def test_the_return_that_lands_just_after_the_prompt_closes_is_absorbed(keycode, clock, monkeypatch):
-    if clock == "windows":
-        as_windows_clock(monkeypatch)
+def test_the_return_that_lands_just_after_the_prompt_closes_is_absorbed(keycode, monkeypatch):
     # The monitor's callback for the Return that answered can run after the
     # prompt returned: a moment later it is still the answer. Past the grace
     # (and with no prompt at all) it is a takeover again.
@@ -279,13 +269,9 @@ def test_any_other_key_just_after_the_prompt_closes_is_a_takeover(keycode):
     assert brain.interrupted.is_set() and brain.takeovers == 1
 
 
-@pytest.mark.parametrize("clock", ["fine", "windows"])
-def test_a_key_is_judged_by_when_it_was_pressed_not_when_the_loop_handles_it(clock, monkeypatch):
+def test_a_key_is_judged_by_when_it_was_pressed_not_when_the_loop_handles_it(monkeypatch):
     # The monitor stamps each key on its own thread (cli.watch_user_input);
     # the loop can handle it long after the prompt closed.
-    if clock == "windows":
-        as_windows_clock(monkeypatch)
-
     async def confirm(cmd, verdict):
         await asyncio.sleep(0.05)  # the user reads the prompt and types y, Return
         return True
@@ -304,12 +290,9 @@ def test_a_key_is_judged_by_when_it_was_pressed_not_when_the_loop_handles_it(clo
     assert brain.interrupted.is_set() and brain.takeovers == 1
 
 
-@pytest.mark.parametrize("clock", ["fine", "windows"])
-def test_a_key_pressed_before_the_prompt_opened_is_a_takeover_even_while_it_is_open(clock, monkeypatch):
+def test_a_key_pressed_before_the_prompt_opened_is_a_takeover_even_while_it_is_open(monkeypatch):
     # The loop is busy and handles a key pressed before the confirmation
     # opened only once the prompt is up: it was not the answer.
-    if clock == "windows":
-        as_windows_clock(monkeypatch)
     holder = {}
     before = time.monotonic() - 1.0
 
@@ -423,10 +406,7 @@ def test_a_skipped_click_is_not_the_turns_click_for_the_no_change_done_check():
     assert not any("No visible screen change" in f for f in brain.feedback)
 
 
-@pytest.mark.parametrize("clock", ["fine", "windows"])
-def test_a_skipped_click_does_not_move_the_click_time(clock, monkeypatch):
-    if clock == "windows":
-        as_windows_clock(monkeypatch)
+def test_a_skipped_click_does_not_move_the_click_time(monkeypatch):
     brain, gate, sink, _ = build()
     first = dispatch(brain, "click 10 10")
     changes = brain._changes_at_mutation

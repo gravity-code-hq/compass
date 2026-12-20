@@ -26,14 +26,6 @@ from compass.decide.base import Answer, MalformedDecision, Question
 from compass.decide.jev import JevDecider
 from compass.decide.nemotron import MODEL, NemotronDecider
 from compass.safety.gate import SafetyGate, Verdict
-from brain_host import as_brain_host
-
-
-@pytest.fixture(autouse=True)
-def _mac_brain(monkeypatch):
-    # The gates in this file name macOS: the brain reads key names like a Mac
-    # on every runner (tests/conftest.py).
-    as_brain_host(monkeypatch, "macos")
 
 
 SECRET = "sk-" + "nemotron" * 4  # built at runtime: not a real key, and no scanner hit
