@@ -217,7 +217,7 @@ public enum Disclosure {
             let base = "Compass reads your screen and app text on this Mac only. Push to talk requires a cloud transcription service."
             return memoryOn ? base + " " + memoryLocal : base
         }
-        let base = "Compass sends your screen, your voice and the text of the app you are using to \(list(recipients)), while it is running."
+        let base = "While running, Compass sends screen images, app text and voice input to \(list(recipients))."
         return memoryOn ? base + " " + memorySent : base
     }
 
@@ -238,7 +238,7 @@ public enum Disclosure {
     }
 
     /// Memory (Settings > Privacy), when the model is remote.
-    public static let memorySent = "Memory is on: your requests also carry a short list of your recent tasks and stated preferences, kept only on this Mac in ~/.compass."
+    public static let memorySent = "Memory adds a summary of recent tasks and stated preferences from this Mac (~/.compass) to each request."
     /// Memory with a model on this Mac: nothing leaves it.
     public static let memoryLocal = "Memory is on: your recent tasks and stated preferences stay on this Mac in ~/.compass."
 

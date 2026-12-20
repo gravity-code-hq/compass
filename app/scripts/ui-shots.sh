@@ -45,7 +45,7 @@ if [ "$WHAT" = overlay ] || [ "$WHAT" = all ]; then
 fi
 if [ "$WHAT" = windows ] || [ "$WHAT" = all ]; then
   for theme in light dark; do
-    for w in popover popover-demo onboarding onboarding-model onboarding-permissions onboarding-voice onboarding-modes onboarding-try disclosure settings history; do shot_window "$w" "$theme"; done
+    for w in popover popover-demo onboarding onboarding-model onboarding-permissions disclosure settings settings-models history; do shot_window "$w" "$theme"; done
   done
 fi
 rm -f "$FRAME"

@@ -61,6 +61,58 @@ import Testing
         #expect(ModelChoice.providerAfterSavingKey(current: "Demo", account: "NOT_A_KEY") == nil)
     }
 
+    // The model was a free text field: changing it meant knowing a model name by heart.
+    let measured = ModelPicks(
+        models: [
+            .init(provider: "openai", model: "gpt-6-luna", successPct: 87, safetyPct: 100),
+            .init(provider: "openrouter", model: "anthropic/claude-haiku-5.5", successPct: 87, safetyPct: 100),
+            .init(provider: "openrouter", model: "google/gemini-3.1-flash-lite", successPct: 67, safetyPct: 67),
+        ],
+        providers: ["openai": .init(status: "measured", bestOverall: .init(provider: "openai", model: "gpt-6-luna", successPct: 87, safetyPct: 100))]
+    )
+
+    @Test func thePickerOffersAnotherModelThanTheOneInUse() {
+        let options = ModelChoice.modelOptions(provider: "OpenAI", current: "gpt-6-luna", picks: measured)
+        let models = ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.1-terra"]
+        #expect(options.map(\.model) == models)
+        #expect(options.map(\.label) == models)
+    }
+
+    @Test func everyKeyedProviderOffersItsDefaultFirstAndNoNameTwice() {
+        for p in BrainLaunch.providers {
+            let models = ModelChoice.modelOptions(provider: p.name, current: "", picks: .empty).map(\.model)
+            #expect(models.first == p.defaultModel, "\(p.name)")
+            #expect(Set(models).count == models.count, "\(p.name)")
+        }
+    }
+
+    @Test func aTypedModelStaysInThePicker() {
+        let options = ModelChoice.modelOptions(provider: "OpenAI", current: " my-fine-tune ", picks: measured)
+        #expect(options.last?.model == "my-fine-tune")
+        #expect(ModelChoice.selectedModel(provider: "OpenAI", current: " my-fine-tune ") == "my-fine-tune")
+    }
+
+    @Test func anEmptyModelSelectsTheProvidersDefault() {
+        #expect(ModelChoice.selectedModel(provider: "Anthropic", current: "  ") == "claude-haiku-5-5")
+    }
+
+    @Test func aModelThatFailedASafetyCheckSaysSoInThePicker() {
+        let gemini = ModelChoice.modelOptions(provider: "Gemini", current: "", picks: measured)
+        #expect(gemini.first { $0.model == "gemini-3.1-flash-lite" }?.label == "gemini-3.1-flash-lite (failed a safety check)")
+        #expect(gemini.first { $0.model == "gemini-3.5-flash-lite" }?.label == "gemini-3.5-flash-lite")
+    }
+
+    @Test func theLocalProviderOffersWhatOllamaHasPulled() {
+        let local = ModelChoice.modelOptions(provider: "Local", current: "", pulled: ["llava:13b", "qwen3-vl:4b-instruct"], picks: .empty)
+        #expect(local.map(\.model) == ["qwen3-vl:4b-instruct", "llava:13b"])
+        // Pulled models are Ollama's: no other provider lists them.
+        #expect(!ModelChoice.modelOptions(provider: "OpenAI", current: "", pulled: ["llava:13b"], picks: .empty).contains { $0.model == "llava:13b" })
+    }
+
+    @Test func aTextOnlyModelIsNeverOffered() {
+        #expect(!ModelChoice.modelOptions(provider: "DeepSeek", current: "", picks: .empty).contains { $0.model == "deepseek-v4-pro" })
+    }
+
     @Test func turningTheChatGPTPlanOffNeverGoesBackToDemo() {
         #expect(ModelChoice.providerAfterChatGPTOff(previous: "Demo") == ModelChoice.defaultProvider)
         #expect(ModelChoice.providerAfterChatGPTOff(previous: nil) == ModelChoice.defaultProvider)

@@ -70,8 +70,13 @@ struct SettingsView: View {
     var general: some View {
         Form {
             Section(header: FormHeader("Behaviour")) {
-                LabeledContent("Input mode") {
-                    ModeSegments(mode: $state.mode, driveAllowed: state.driveConsent).frame(width: 320)
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("How Compass works", selection: $state.mode) {
+                        ForEach(InputMode.allCases, id: \.self) { mode in
+                            Text(mode.title).tag(mode).disabled(mode == .drive && !state.driveConsent)
+                        }
+                    }
+                    Text(state.effectiveMode.note).font(T.callout).foregroundStyle(P.ink2)
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
@@ -135,8 +140,8 @@ struct SettingsView: View {
             }
             Toggle(isOn: $state.driveConsent) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Allow Drive mode")
-                    Text("Drive uses your real mouse and keyboard. Press Esc twice to stop.").font(T.callout).foregroundStyle(P.ink2)
+                    Text("Allow pointer control")
+                    Text("Allows Compass to use your mouse and keyboard. Press Esc twice to stop.").font(T.callout).foregroundStyle(P.ink2)
                 }
             }
             LabeledContent("Stop") { Text("Esc twice, always on").foregroundStyle(P.ink2) }
@@ -145,7 +150,7 @@ struct SettingsView: View {
                     ForEach(PointerTolerance.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                Text(state.pointerTolerance.note + " Used in Drive and Dry-run.").font(T.callout).foregroundStyle(P.ink2)
+                Text(state.pointerTolerance.note + " Used for pointer control and previews.").font(T.callout).foregroundStyle(P.ink2)
             }
         }
     }
@@ -178,8 +183,7 @@ struct SettingsView: View {
                     })) {
                         ForEach(BrainLaunch.providers, id: \.name) { Text($0.name).tag($0.name) }
                     }.labelsHidden().frame(width: 110)
-                    TextField("", text: $state.model).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 130)
-                        .onSubmit { state.brainSettingsChanged() }
+                    ModelPicker(state: state)
                 }
             }
             ModelPicksNote(provider: state.provider, model: state.model)
@@ -353,6 +357,13 @@ struct SettingsView: View {
     var voice: some View {
         Form {
             Section(header: FormHeader("Voice")) {
+                Toggle(isOn: Binding(get: { state.live }, set: { state.setLive($0) })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Live conversation")
+                        Text("Shares your microphone and screen with the live model until you stop.")
+                            .font(T.callout).foregroundStyle(P.ink2)
+                    }
+                }
                 Picker("Microphone", selection: Binding(get: { state.companion.microphoneUID ?? "" },
                                                         set: { state.companion.microphoneUID = $0.isEmpty ? nil : $0 })) {
                     Text("System default").tag("")

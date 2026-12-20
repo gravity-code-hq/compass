@@ -72,6 +72,55 @@ public enum ModelChoice {
         return picks.defaultModel(vendor: p.vendor, fallback: p.defaultModel)
     }
 
+    // MARK: - The model picker (Settings > Models)
+
+    /// One row of the model picker.
+    public struct ModelOption: Equatable, Sendable {
+        /// The name sent to the brain.
+        public var model: String
+        /// The name shown, with a warning when the benchmark saw it fail a safety check.
+        public var label: String
+    }
+
+    /// Models the picker offers besides the benchmark's rows, by brain vendor.
+    /// Only models that can plan from the screen: a text-only model
+    /// (deepseek-v4-pro) is left out. Any other name goes through "Other…".
+    static let knownModels: [String: [String]] = [
+        "openrouter": ["anthropic/claude-haiku-5.5", "google/gemini-3.1-flash-lite"],
+        "openai": ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna"],
+        "anthropic": ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"],
+        "gemini": ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.8-flash"],
+        "deepseek": ["deepseek-flash"],
+    ]
+
+    /// The picker's rows for a provider, each name once: the model it starts
+    /// on, the benchmark's rows for it, its known models, the models Ollama
+    /// has pulled (Local only), then the model in use when it is none of
+    /// those, so a typed name stays selectable.
+    public static func modelOptions(provider name: String, current: String, pulled: [String] = [],
+                                    picks: ModelPicks = .shared) -> [ModelOption] {
+        let p = BrainLaunch.provider(named: name)
+        var names = [preselectedModel(provider: name, picks: picks), p.defaultModel]
+        names += picks.models.filter { $0.provider == p.vendor }.map(\.model)
+        names += knownModels[p.vendor] ?? []
+        if p.vendor == "ollama" { names += pulled }
+        names.append(current)
+        var out: [ModelOption] = []
+        for raw in names {
+            let model = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !model.isEmpty, !out.contains(where: { $0.model == model }) else { continue }
+            out.append(ModelOption(model: model, label: picks.unsafe(model) ? "\(model) (failed a safety check)" : model))
+        }
+        return out
+    }
+
+    /// The row the picker shows as selected: the model in use, or the
+    /// provider's default when the field is empty (as `BrainLaunch.spec` does).
+    public static func selectedModel(provider name: String, current: String) -> String {
+        let model = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        return model.isEmpty ? BrainLaunch.provider(named: name).defaultModel : model
+    }
+
     /// Ollama model names that take images. Kept in step with
     /// `VISION_HINTS` in src/compass/first_model.py.
     static let visionHints = ["qwen3-vl", "qwen2.5vl", "qwen3.5", "holo", "llava", "llama3.2-vision", "minicpm-v",

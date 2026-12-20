@@ -98,7 +98,13 @@ import Testing
     #expect(AppState.store.string(forKey: "model") != marker)
 }
 
-@Test func demoLineDoesNotPromiseNothingLeavesTheMac() {
-    #expect(OnboardingView.demoLine.hasPrefix("Demo runs on this Mac and never acts."))
-    #expect(!OnboardingView.demoLine.contains("Nothing leaves"))
+@MainActor
+@Test func demoFallbackOffersConnectionWithoutAPracticeRun() {
+    let state = onboardingState()
+    state.useDemoModel()
+    #expect(OnboardingView.initialFlow(state).step == .agent)
+    #expect(OnboardingView.initialProvider(state) == ChatGPTPlan.providerName)
+    state.chatgptSignIn = .missing
+    #expect(OnboardingView.initialProvider(state) == "OpenAI")
+    #expect(!OnboardingView.manualProviders.contains { $0.value == "Demo" })
 }

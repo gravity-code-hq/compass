@@ -29,7 +29,17 @@ enum Shots {
         let state = sample()
         let w: NSWindow
         switch name {
-        case "popover", "popover-demo":
+        case "popover", "popover-demo", "popover-idle", "popover-permission":
+            state.provider = "OpenAI"
+            if name == "popover-idle" || name == "popover-permission" {
+                state.tasks = []
+                state.label = .idle
+            }
+            if name == "popover-permission" {
+                state.status = .off
+                state.mode = .dryRun
+                state.showProblem(ScreenCapturer.needsAccessibility)
+            }
             if name == "popover-demo" {  // the Demo model with a Codex CLI signed in
                 state.provider = "Demo"
                 state.model = "demo"
@@ -48,10 +58,10 @@ enum Shots {
             w.backgroundColor = .clear
             w.contentView = host
         case _ where name == "onboarding" || name.hasPrefix("onboarding-"):
-            // onboarding (agent), -permissions, -voice, -practice (old names still work)
+            // Preview account setup or permissions.
             let step = OnboardingRender.step(named: String(name.dropFirst("onboarding".count).drop { $0 == "-" }))
             w = AppWindows.make("onboarding", state: state)
-            w.contentViewController = NSHostingController(rootView: OnboardingView(state: state, flow: .walked(to: step)))
+            w.contentViewController = NSHostingController(rootView: OnboardingView(state: state, flow: .init(step: step)))
             w.titlebarAppearsTransparent = true
             w.titleVisibility = .hidden
         default:
@@ -59,6 +69,17 @@ enum Shots {
         }
         w.level = .floating
         w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        if name.hasPrefix("popover"), let i = argv.firstIndex(of: "--png"), i + 1 < argv.count {
+            let url = URL(fileURLWithPath: argv[i + 1])
+            w.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+            w.orderFrontRegardless()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                SelfTest.png(w, to: url)
+                exit(FileManager.default.fileExists(atPath: url.path) ? 0 : 1)
+            }
+            app.run()
+            return
+        }
         w.center()
         w.orderFrontRegardless()
         keep.append(w)

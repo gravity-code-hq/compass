@@ -12,82 +12,42 @@ enum OnboardingRender {
     struct Shot {
         let name: String
         let step: OnboardingStep
-        var guide: GuidePhase = .idle
-        /// Accessibility, Screen Recording, Microphone; nil = this Mac's real state.
-        var grants: [Bool]? = [true, false, false]
+        var grants = [false, false]
         var keyCheck: KeyCheckPhase = .idle
-        var agentPage: AgentPage = .picker
+        var provider: String?
         var setup: (AppState) -> Void = { _ in }
     }
 
-    /// `--shot onboarding-<name>`; the old seven-page names still work.
     nonisolated static func step(named n: String) -> OnboardingStep {
-        switch n {
-        case "share", "permissions": return .permissions
-        case "voice": return .voice
-        case "modes", "try", "practice": return .practice
-        default: return .agent  // "", "agent", "model"
-        }
-    }
-
-    /// Fake accounts for the agent page: no CLI runs while rendering.
-    static func accounts(_ signedIn: [AgentCLI]) -> [AgentCLI: AgentAccount] {
-        Dictionary(uniqueKeysWithValues: AgentCLI.allCases.map { ($0, signedIn.contains($0) ? .signedIn : .missing) })
+        n == "agent" || n == "model" ? .agent : .permissions
     }
 
     static let shots: [Shot] = [
-        Shot(name: "1-agent", step: .agent) { s in
-            s.keyIsSaved = { $0 == "OPENAI_API_KEY" }
-            s.agentAccounts = accounts([.codex, .claude, .antigravity])
-            s.chatgptSignIn = .chatgpt
-        },
-        Shot(name: "1-agent-chatgpt", step: .agent) { s in
-            s.agentAccounts = accounts([.codex, .claude])
+        Shot(name: "setup", step: .permissions) { s in
             s.chatgptSignIn = .chatgpt
             s.provider = ChatGPTPlan.providerName
             s.model = "default"
         },
-        Shot(name: "1-agent-others", step: .agent, agentPage: .others),
-        Shot(name: "1-agent-openai", step: .agent, agentPage: .setup("OpenAI")),
-        Shot(name: "1-agent-saved", step: .agent, agentPage: .setup("OpenAI")) { s in
+        Shot(name: "setup-allowed", step: .permissions, grants: [true, true]) { s in
             s.keyIsSaved = { $0 == "OPENAI_API_KEY" }
         },
-        Shot(name: "1-agent-manual", step: .agent, keyCheck: .done(.refused), agentPage: .setup("Anthropic")) { s in
-            s.agentAccounts = accounts([])
-            s.provider = "Anthropic"
-            s.model = BrainLaunch.provider(named: "Anthropic").defaultModel
-        },
-        Shot(name: "1-agent-checking", step: .agent) { s in
-            s.agentAccounts = Dictionary(uniqueKeysWithValues: AgentCLI.allCases.map { ($0, AgentAccount.checking) })
-        },
-        Shot(name: "2-permissions", step: .permissions),
-        Shot(name: "2-permissions-none", step: .permissions, grants: [false, false, false]),
-        Shot(name: "2-permissions-all", step: .permissions, grants: [true, true, true]),
-        Shot(name: "3-voice", step: .voice),
-        Shot(name: "3-voice-replies", step: .voice) { s in
-            s.keyIsSaved = { $0 == "OPENAI_API_KEY" }
-            s.voiceOn = true
-        },
-        Shot(name: "4-practice", step: .practice),
-        Shot(name: "4-practice-typing", step: .practice, guide: .typing),
-        Shot(name: "4-practice-done", step: .practice, guide: .done),
+        Shot(name: "connect", step: .agent) { s in s.provider = "Demo" },
+        Shot(name: "connect-error", step: .agent, keyCheck: .done(.refused), provider: "Anthropic"),
     ]
 
-    /// A fresh state shaped like a first launch: OpenAI picked, no key, Live
-    /// off, consent given (so the later steps show their normal state).
+    /// Reset before each preview so previous provider choices never leak through.
     static func reset(_ s: AppState) {
         s.keyIsSaved = { _ in false }  // a first launch: no key saved, no Keychain read
         s.provider = "OpenAI"
         s.model = "gpt-6-luna"
         s.chatgptSignIn = .missing
-        s.agentAccounts = accounts([])
         s.captureMode = .screen
         s.privateApp = ""
         s.mode = .background
         s.voiceOn = false
         s.confirmRisky = true
         s.demo = .idle
-        s.consent = Disclosure.Consent(accepted: Set(s.recipients(includeLive: false)))
+        s.consent = Disclosure.Consent()
     }
 
     static func run(to dir: String) -> Bool {
@@ -107,13 +67,12 @@ enum OnboardingRender {
         for shot in shots {
             for scheme in [ColorScheme.light, .dark] {
                 reset(state)
-                if shot.step == .permissions { state.consent = Disclosure.Consent() }
                 shot.setup(state)
                 let appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
                 app.appearance = appearance
-                let view = OnboardingView(state: state, flow: .walked(to: shot.step), guide: shot.guide,
+                let view = OnboardingView(state: state, flow: .init(step: shot.step),
                                           previewGrants: shot.grants,
-                                          keyCheck: shot.keyCheck, agentPage: shot.agentPage)
+                                          keyCheck: shot.keyCheck, provider: shot.provider)
                     .environment(\.onboardingStatic, true)
                     .environment(\.colorScheme, scheme)
                 let r = ImageRenderer(content: view)

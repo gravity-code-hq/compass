@@ -108,8 +108,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         // A provider the user never chose is the first model that works here
         // (ModelChoice.firstWorking); the slow checks finish before connecting.
         if !state.onboarded {
-            state.pickFirstModel {}
-            show("onboarding")
+            state.pickFirstModel { [weak self] in
+                guard let self else { return }
+                if self.state.useChatGPTPlan && self.state.chatgptSignIn == .unchecked {
+                    self.state.checkChatGPTPlan { [weak self] in self?.show("onboarding") }
+                } else {
+                    self.show("onboarding")
+                }
+            }
         } else {
             state.pickFirstModel { [weak self] in
                 guard let self else { return }
@@ -119,7 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
-    /// Settings > General > Run onboarding again: a fresh flow from the welcome.
+    /// Reopen setup using the current provider and permissions.
     /// The consent already given stays; Permissions asks again only for a new company.
     func rerunOnboarding() {
         windows["settings"]?.close()
@@ -165,7 +171,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func commandView(on screen: NSScreen) -> PopoverView {
         PopoverView(state: state, openSettings: { [weak self] in self?.show("settings") },
                     openHistory: { [weak self] in self?.show("history") },
-                    maximumHeight: CommandBox.maxHeight(visibleFrame: screen.visibleFrame))
+                    maximumHeight: CommandBox.maxHeight(visibleFrame: screen.visibleFrame),
+                    width: min(PopoverView.preferredWidth, screen.visibleFrame.width))
     }
 
     /// Watches the shown popover's window; AppKit can move or grow it after
@@ -406,6 +413,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let w = AppWindows.make(name, state: state) { [weak self] in
             self?.windows[name]?.close()
             if name != "disclosure" { self?.state.connect() }  // accepting connects by itself
+            if name == "onboarding" { self?.openCommandBox() }
         }
         w.isReleasedWhenClosed = false
         w.center()
@@ -422,16 +430,10 @@ enum AppWindows {
         var title = "Compass"
         switch name {
         case "onboarding":
-            // A first run picks up where it left off (a relaunch for Screen
-            // Recording); Run onboarding again starts from the agent page.
-            let flow = state.onboarded ? OnboardingFlow()
-                : OnboardingFlow.resume(saved: state.onboardingResumeStep,
-                                        .init(consentCovered: state.disclosureAccepted,
-                                              permissionsGranted: PermissionsModel.allGranted))
-            view = AnyView(OnboardingView(state: state, flow: flow, finish: onboardingDone))
+            view = AnyView(OnboardingView(state: state, finish: onboardingDone))
             style.insert(.fullSizeContentView)
-        case "settings":
-            view = AnyView(SettingsView(state: state))
+        case "settings", "settings-models":  // the second is a shot name (Shots.swift)
+            view = AnyView(SettingsView(state: state, pane: name == "settings-models" ? .models : .general))
             title = "Settings"
             style.insert(.fullSizeContentView)
         case "history":

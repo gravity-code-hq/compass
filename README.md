@@ -24,7 +24,7 @@ Compass is a voice and screen agent for Mac, Windows and Linux (Windows and Linu
 
 ## Install
 
-Version 0.3.0 (17 Dec 2026) ships for Mac, Windows and Linux. Mac: macOS 14 or later on Apple silicon; Intel Macs are not supported ([see below](#intel-mac)). Windows and Linux are in preview: a Windows MSI (not signed yet) and a Linux AppImage are on the [releases page](https://github.com/gravity-code-hq/compass/releases/latest).
+Version 0.4.0 (20 Dec 2026) ships for Mac, Windows and Linux. Mac: macOS 14 or later on Apple silicon; Intel Macs are not supported ([see below](#intel-mac)). Windows and Linux are in preview: a Windows MSI (not signed yet) and a Linux AppImage are on the [releases page](https://github.com/gravity-code-hq/compass/releases/latest).
 
 <p>
   <a href="https://github.com/gravity-code-hq/compass/releases/latest/download/Compass-macOS.dmg"><img src="https://img.shields.io/badge/Download-Compass%20for%20macOS-black?style=for-the-badge&logo=apple" alt="Download Compass for macOS (DMG)"></a>
@@ -50,9 +50,7 @@ open app/build/Compass.app
 
 The one-line installer checks the download against the release's `SHA256SUMS` before it installs anything.
 
-The app starts its own brain. On **Choose your AI**, select **ChatGPT** to use your plan through Codex, **OpenAI API key** to use a saved key or add one, or **Claude** to use an Anthropic key. Compass saves keys in your login Keychain. For Gemini, OpenRouter, DeepSeek, Ollama or Demo, open **Other providers**.
-
-To try Compass before setup, choose **Other providers → See it work first**. This previews “scroll down” without a model, key or permission. Nothing is captured or sent. After choosing a provider, you can review [what leaves your computer](#what-leaves-your-computer), grant permissions and try a dry run on your screen without clicking anything.
+On **Connect your AI**, choose ChatGPT through Codex, a provider with an API key, or Ollama. Compass stores API keys in your login Keychain. If you already have a provider, setup opens directly to permissions and [what leaves your computer](#what-leaves-your-computer).
 
 ### Install with an AI agent
 
@@ -68,10 +66,10 @@ git clone https://github.com/gravity-code-hq/compass && cd compass && make app &
 
 Steps for you, in the Compass window that opens:
 
-1. Choose ChatGPT or a provider with an API key. For Demo or Ollama, open **Other providers**.
-2. Read what is sent and to whom, and accept.
-3. Turn on **Compass** under System Settings > Privacy & Security > Screen & System Audio Recording, then Accessibility (on macOS 27.3 and later this page is called System & App Protection Override), then Microphone. After Screen Recording, choose **Quit & Reopen**.
-4. Hold the talk shortcut (⌃Space by default) and speak, or click the menu bar icon and type.
+1. Choose your provider if prompted.
+2. Grant Accessibility and Screen Recording access to **Compass**. If macOS asks, choose **Quit & Reopen**.
+3. Review who receives your data and choose **Agree and open Compass**.
+4. Type a request or hold the talk shortcut (⌃Space by default). Voice requires microphone access and [cloud transcription](#cloud-transcription).
 
 Then the agent checks what Compass.app itself is missing:
 
@@ -219,7 +217,7 @@ Live mode keeps one realtime multimodal model connected: it hears you continuous
 - **Privacy.** Live streams your voice and the whole screen to the Live model while it is on. In Private mode only the app you pick is captured and read: accessibility lookups read that app only and anything outside its windows is masked out of the frames. Password field values are never read in either mode.
 - **Providers.** `live_provider` in `compass.toml`: `gemini-live:<model>` (default) or `openai-realtime:<model>`. `qwen:<model>` (Qwen Omni realtime) is experimental and untested: the CLI can use it, the app never offers it. `fake:fixture` runs offline for tests.
 
-Turn it on with **Live** in the app's popover, or headless with `app/build/compass-client connect --target-app FixtureApp --mode background --live`. The headless client sends no microphone audio: Live sees the screen but does not hear you, so it is for tests and benchmarks, and its optional overlay never shows Listening. To talk to Live, use the app. `compass bench live` compares Live mode with the planner loop on `FixtureApp`. It reports the runs, success rate, and median and p95 latencies. For the first action it also splits the time into capture to model response, model response to input posted, and posted to result back. Add `--clients headless,overlay` to run the same requests with the companion overlay the app shows. Every run, failures included, goes to `results.json`.
+Turn it on in **Settings > Voice > Live conversation**, or headless with `app/build/compass-client connect --target-app FixtureApp --mode background --live`. The headless client sends no microphone audio: Live sees the screen but does not hear you, so it is for tests and benchmarks, and its optional overlay never shows Listening. To talk to Live, use the app. `compass bench live` compares Live mode with the planner loop on `FixtureApp`. It reports the runs, success rate, and median and p95 latencies. For the first action it also splits the time into capture to model response, model response to input posted, and posted to result back. Add `--clients headless,overlay` to run the same requests with the companion overlay the app shows. Every run, failures included, goes to `results.json`.
 
 Live mode is a preview. Results with real models are still being measured, and the OpenAI Realtime backend has not been run against the live API yet.
 
@@ -229,9 +227,9 @@ Live mode is a preview. Results with real models are still being measured, and t
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/compass-app-popover-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="assets/compass-app-popover-light.png">
-    <img src="assets/compass-app-popover-light.png" alt="The Compass menu-bar popover: a field to ask Compass to do something with a Control-Space hint, the Dry-run, Background and Drive mode switch, and a running task, Search for Jev, with its finished steps, a Press Search step waiting 3 seconds, and a Stop button." width="360">
+    <img src="assets/compass-app-popover-light.png" alt="The Compass command box with a multiline request field, microphone and send buttons, and a running task with a Stop button." width="500">
   </picture>
-  <img src="assets/compass-app-onboarding-light.png" alt="Compass onboarding with separate choices for ChatGPT, an OpenAI API key, Claude and other providers." width="440">
+  <img src="assets/compass-app-onboarding-light.png" alt="Compass setup with the selected provider, Accessibility and Screen Recording permissions, and data sharing details." width="440">
 </p>
 
 Compass for Mac is a menu-bar app in `app/` (Swift, macOS 14 or later). It captures the screen, streams it with your voice to the Compass brain, and runs the brain's commands. Build it with the Command Line Tools; Xcode is not needed.
@@ -251,7 +249,7 @@ To run the brain yourself (another port, a remote machine, your own keys from th
 compass serve --provider openrouter:anthropic/claude-haiku-5.5 --decider openai:gpt-6-luna
 ```
 
-**Talk: hold ⌃Space** (Control and Space) from any app, and let go when you are done. The default is ⌃⇧Space (Control+Shift+Space) on a Mac with more than one keyboard layout, because macOS switches the input source on ⌃Space there. Or type in the popover. The shortcut is shown on the last onboarding screen, under the popover's ask field and in Settings > Shortcuts. Before you have a model key, try an instant command such as "scroll down" from the onboarding dry run.
+**Talk: hold ⌃Space** (Control and Space) from any app, and let go when you are done. The default is ⌃⇧Space (Control+Shift+Space) on a Mac with more than one keyboard layout, because macOS switches the input source on ⌃Space there. Or type in the popover. The shortcut appears under the popover’s ask field and in Settings > Shortcuts.
 
 If short push-to-talk clips are transcribed in the wrong language, add an ISO 639-1 language code (such as `fr` for French or `zh` for Chinese) at the top level of the brain's `~/.config/compass/config.toml`:
 
@@ -261,7 +259,7 @@ stt_language = "fr"
 
 Restart the brain for the change to take effect (quit and reopen the app if it starts the brain for you). For a brain you start yourself, you can also set `COMPASS_STT_LANGUAGE=fr`. OpenAI, Groq and Gemini use this language hint, and the planner uses it to interpret your request. DeepSeek and Live mode detect the language automatically.
 
-**Permissions.** Onboarding walks you through each one and opens the right System Settings page.
+**Permissions.** Setup shows Accessibility and Screen Recording, then opens the command box. You can manage microphone access in Settings > Privacy when you want to use voice.
 
 | Permission | Why |
 |---|---|
@@ -272,7 +270,7 @@ Restart the brain for the change to take effect (quit and reopen the app if it s
 
 If screen capture cannot start, the overlay says why. Check Screen Recording for Compass under System Settings > Privacy & Security; after granting it, quit and reopen Compass, since macOS applies the permission only to a new launch. In Private mode, select an app and keep its window visible on the current desktop, then reconnect. Private mode never falls back to sharing your whole display.
 
-**Four modes.** Pick one in the popover.
+**How Compass works.** Change how Compass acts in Settings > General.
 
 <p align="center">
   <img src="assets/compass-feature-modes.png" alt="Three modes. Dry-run shows what it would do and clicks nothing. Background works inside the target app and your pointer never moves. Drive uses your real mouse and keyboard, and you move to take over. Esc twice stops everything.">
@@ -282,7 +280,7 @@ If screen capture cannot start, the overlay says why. Check Screen Recording for
 |---|---|---|---|
 | Dry-run | Plans the input and moves the status pill to the target. Posts nothing. | untouched | the current command stops |
 | Background (app default) | Acts in the app it is working on through Accessibility (press, focus, insert text), else sends input to that app only. Another app can stay in front. | never moves | nothing: keep working in other apps |
-| Drive | Uses the real mouse and keyboard, like a person. Needs "Allow Drive mode" in Settings. | moves | you take over: the command stops and held keys and buttons are released |
+| Drive | Uses the real mouse and keyboard, like a person. Needs "Allow pointer control" in Settings. | moves | you take over: the command stops and held keys and buttons are released |
 | Guide | Answers "how do I...?" out loud, then marks the right spot with a label and can circle, highlight or draw an arrow. Never clicks or types: the app refuses every acting command in this mode. | never moves | nothing: you are meant to follow along |
 
 In Drive and Dry-run, moving the mouse or typing can interrupt a request while the model is still planning. Use the confirmation prompt normally when Compass asks for approval.
@@ -510,7 +508,7 @@ Replace the example URL with your gateway URL; for a gateway on another host, us
 
 **The app says it cannot find its brain.** Run `make app` in the Compass folder (it records where the brain lives), then click Retry. `make doctor` explains anything else that is missing.
 
-**Windows or Linux?** Yes, in preview. Next to the Mac app, v0.3.0 ships a Windows installer (an MSI, not signed yet) and a Linux AppImage (X11 and Wayland), on the [releases page](https://github.com/gravity-code-hq/compass/releases/latest). On both, nothing is captured or sent before you agree to the services named. Both still need more testing on real machines, so expect rough edges and please report what you find.
+**Windows or Linux?** Yes, in preview. Next to the Mac app, v0.4.0 ships a Windows installer (an MSI, not signed yet) and a Linux AppImage (X11 and Wayland), on the [releases page](https://github.com/gravity-code-hq/compass/releases/latest). On both, nothing is captured or sent before you agree to the services named. Both still need more testing on real machines, so expect rough edges and please report what you find.
 
 <a id="intel-mac"></a>**Intel Mac?** Not supported, and not tested; Compass says so plainly instead of failing. `Compass-macOS.dmg` is built for Apple silicon only. A source install (`make app`) stops at the `cryptography` package: since version 49 it ships no ready-made wheel for Intel Macs, so pip builds it, which needs a Rust toolchain and OpenSSL 3 (macOS only has LibreSSL). Compass does not pin an older `cryptography` because those versions have known security advisories. To try anyway, at your own risk: install Rust with [rustup](https://rustup.rs) and OpenSSL 3 (for example Homebrew's `openssl@3` formula), then run `export OPENSSL_DIR="$(brew --prefix openssl@3)"` and `make app` (the [cryptography install docs](https://cryptography.io/en/latest/installation/#building-cryptography-on-macos) have the details). Other parts may still not work on an Intel Mac.
 

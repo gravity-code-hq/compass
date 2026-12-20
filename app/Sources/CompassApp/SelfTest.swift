@@ -7,10 +7,9 @@ import SwiftUI
 /// `Compass --self-test DIR`: proves this copy of the app works on this Mac,
 /// the way a first launch would, without touching the user's setup.
 ///
-/// It walks the onboarding to the model page, picks the Demo model the way
-/// the "Use the Demo model" button does, then shows Permissions and
+/// It uses a scripted provider for the test, then shows Permissions and
 /// asks for the dry run before accepting it: the gate must hold (no brain, no
-/// session, so no frame). It then accepts the way "Agree and continue" does, and the
+/// session, so no frame). It then accepts the way "Agree and open Compass" does, and the
 /// waiting first-run dry run starts: the app starts its own brain (the bundled
 /// one in a DMG build) on a free loopback port and waits for the scripted plan
 /// to finish. Settings live in a
@@ -50,8 +49,8 @@ enum SelfTest {
         state.brain.logURL = out.appendingPathComponent("brain.log")
         result = ["bundle": Bundle.main.bundlePath, "port": port, "ok": false]
 
-        // Onboarding, model page: pick the Demo model as the button does.
-        let w = window(OnboardingView(state: state, flow: .walked(to: .agent)))
+        // Use Demo only for the scripted test.
+        let w = window(OnboardingView(state: state, flow: .init(step: .agent)))
         state.useDemoModel()
         result["provider"] = state.provider
         result["provider_spec"] = state.providerSpec
@@ -62,7 +61,7 @@ enum SelfTest {
             // Onboarding, Permissions: the disclosure. Ask for the dry run
             // before accepting it: the gate must hold (no brain, no session,
             // so no frame) and ask for the disclosure instead.
-            w.contentViewController = NSHostingController(rootView: OnboardingView(state: state, flow: .walked(to: .permissions)))
+            w.contentViewController = NSHostingController(rootView: OnboardingView(state: state, flow: .init(step: .permissions)))
             result["disclosure_accepted_at_start"] = state.disclosureAccepted
             state.runDemo()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
@@ -70,11 +69,11 @@ enum SelfTest {
                 let held = !state.disclosureAccepted && state.session == nil && !state.brain.running
                     && state.brain.lastCommand == nil && state.needsDisclosure && disclosureRequests > 0
                 result["disclosure_gate_held"] = held
-                // "Agree and continue" calls acceptDisclosure(); the
-                // waiting dry run then connects. Onboarding, dry-run page.
+                // "Agree and open Compass" calls acceptDisclosure(); the
+                // waiting dry run then connects. Show the command box.
                 started = Date()
                 state.acceptDisclosure()
-                w.contentViewController = NSHostingController(rootView: OnboardingView(state: state, flow: .walked(to: .practice)))
+                w.contentViewController = NSHostingController(rootView: PopoverView(state: state))
                 poll(state, window: w, out: out, deadline: Date().addingTimeInterval(timeout))
             }
         }

@@ -112,15 +112,13 @@ private func firstRunState() -> (AppState, () -> [String]) {
     #expect(s.forcedMode == nil)
 }
 
-@MainActor @Test func otherProvidersOffersFirstLookAndSaysNothingLeavesTheMac() async {
-    let (s, _) = firstRunState()
-    let entries = await spoken(.agent, s, page: .others)
-    let look = entries.first { $0.control && $0.label == "See it work first: try scroll down" }
-    #expect(look?.hint?.contains("no model, no key and no permission") == true)
-    #expect(look?.hint?.contains("nothing leaves this Mac") == true)
-    s.autoStartBrain = false
-    let without = await spoken(.agent, s, page: .others)
-    #expect(!without.contains { $0.label.hasPrefix("See it work first") }, "not offered when it cannot start its own brain")
+@MainActor @Test func onboardingDoesNotOfferPracticeOrStartASession() async {
+    let (s, specs) = firstRunState()
+    for step in OnboardingStep.allCases {
+        let labels = await spoken(step, s).map(\.label)
+        #expect(!labels.contains { $0.contains("scroll down") || $0.contains("Show me") || $0.contains("Try Compass") })
+    }
+    #expect(specs().isEmpty && s.session == nil && !s.firstLook)
 }
 
 /// Review of e425cd6c: after the first look the Demo brain kept running, so

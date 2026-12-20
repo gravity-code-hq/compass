@@ -57,7 +57,7 @@ public enum CommandBox {
 
     /// The tallest the command box may be on a screen with this visible
     /// frame. Taller content (answers, task steps, recent tasks) scrolls
-    /// inside it, so the ask field, the mode and the footer stay in reach.
+    /// inside it, so the request field and send button stay in reach.
     public static func maxHeight(visibleFrame v: CGRect) -> CGFloat {
         max(0, (v.height - reserve).rounded(.down))
     }

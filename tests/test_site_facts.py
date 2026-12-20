@@ -66,9 +66,9 @@ def test_comparison_pages_answer_first_with_all_three_platforms():
 def test_home_page_has_a_dated_whats_new_linking_the_release():
     text = (SITE / "index.html").read_text(encoding="utf-8")
     section = text.split('id="whats-new"', 1)[1].split("<h2", 1)[0]
-    assert "v0.3.0" in text.split('id="whats-new"', 1)[1][:80]
-    assert "17 Dec 2026" in section
-    assert re.search(REPO_URL + r"/releases/tag/v0\.3\.0", section)
+    assert "v0.4.0" in text.split('id="whats-new"', 1)[1][:80]
+    assert "20 Dec 2026" in section
+    assert re.search(REPO_URL + r"/releases/tag/v0\.4\.0", section)
 
 
 def test_llms_txt_says_compass_is_not_macos_only():
