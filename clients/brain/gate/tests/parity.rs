@@ -23,12 +23,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use fancy_regex::Regex;
 use compass_gate::deny::{normalize_for_deny_v1, prose_start, windows_asks, windows_deny_v1};
 use compass_gate::keys::reported_name;
 use compass_gate::pattern::{Flags, translate};
 use compass_gate::pyclass;
 use compass_gate::{Action, Command, Platform, Rules, Verdict, deny_text, normalize_for_deny, windows_deny_text};
+use fancy_regex::Regex;
 use serde_json::{Value, json};
 
 /// `tests/pending_rust.json`: rule cases (by input) and texts where Python

@@ -689,6 +689,7 @@ def plan(env: dict[str, str]) -> dict:
 
     COMPASS_SIGN_ID              "Developer ID Application: Name (TEAMID)" in the login keychain
     COMPASS_NOTARY_PROFILE       a notarytool keychain profile (xcrun notarytool store-credentials NAME)
+    COMPASS_NOTARY_KEYCHAIN      the keychain file that holds the profile, when it is not the login keychain
     or COMPASS_NOTARY_KEY, COMPASS_NOTARY_KEY_ID, COMPASS_NOTARY_ISSUER
                              an App Store Connect API key file (.p8), its key id and issuer id
     """
@@ -699,6 +700,9 @@ def plan(env: dict[str, str]) -> dict:
     missing: list[str] = []
     if profile:
         notary = ["--keychain-profile", profile]
+        keychain = env.get("COMPASS_NOTARY_KEYCHAIN", "").strip()
+        if keychain:
+            notary += ["--keychain", keychain]
     elif all(key):
         notary = ["--key", key[0], "--key-id", key[1], "--issuer", key[2]]
     elif any(key):

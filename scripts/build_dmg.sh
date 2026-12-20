@@ -12,6 +12,7 @@
 #
 #   COMPASS_SIGN_ID          "Developer ID Application: Name (TEAMID)", in the login keychain
 #   COMPASS_NOTARY_PROFILE   notarytool keychain profile (xcrun notarytool store-credentials NAME)
+#     COMPASS_NOTARY_KEYCHAIN  the keychain file holding that profile, when it is not the login keychain
 #     or COMPASS_NOTARY_KEY + COMPASS_NOTARY_KEY_ID + COMPASS_NOTARY_ISSUER (App Store Connect API key)
 #
 # Without COMPASS_SIGN_ID the app and DMG are ad-hoc signed and notarization is
@@ -27,7 +28,7 @@ CHECK=0
 for arg in "$@"; do
   case "$arg" in
     --check) CHECK=1 ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
     *) echo "unknown option: $arg (see --help)"; exit 2 ;;
   esac
 done
