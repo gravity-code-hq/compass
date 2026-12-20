@@ -59,9 +59,11 @@ img { max-width: 100%; height: auto; display: block; }
   :root:not([data-theme="light"]) .brand .light { display: none; }
   :root:not([data-theme="light"]) .brand .dark { display: block; }
 }
-nav { display: flex; gap: 20px; font-size: 15px; }
+nav { display: flex; align-items: center; gap: 20px; font-size: 15px; }
 nav a { text-decoration: none; color: var(--muted); }
 nav a:hover, nav a[aria-current="page"] { color: var(--ink); }
+nav a.nav-dl { color: var(--accent-ink); background: var(--accent); font-weight: 600; padding: 5px 12px; border-radius: 8px; }
+nav a.nav-dl:hover { color: var(--accent-ink); filter: brightness(1.06); }
 @media (max-width: 640px) {
   .top .wrap { height: auto; padding-top: 12px; padding-bottom: 12px; flex-wrap: wrap; gap: 8px 16px; }
   nav { gap: 14px; font-size: 14px; flex-wrap: wrap; }
@@ -80,6 +82,7 @@ nav a:hover, nav a[aria-current="page"] { color: var(--ink); }
 }
 .btn:hover { filter: brightness(1.06); }
 .btn svg { width: 20px; height: 20px; }
+.dl-note { margin: 12px 0 0; font-size: 14px; color: var(--muted); }
 .stars { margin: 14px 0 0; font-size: 15px; color: var(--muted); }
 .stars a { color: var(--ink); }
 .hero-media { margin: 48px auto 0; max-width: 420px; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: var(--surface); }
