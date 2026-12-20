@@ -23,8 +23,8 @@ import Testing
         #expect(BrainLaunch.environment(base: ["PATH": "/usr/bin"], instructions: "")["COMPASS_INSTRUCTIONS"] == nil)
         #expect(BrainLaunch.environment(base: [:], instructions: " \n\t ")["COMPASS_INSTRUCTIONS"] == nil)
         // The app was opened from a shell that exports the variable: Settings decides, not the shell.
-        let inherited = ["COMPASS_INSTRUCTIONS": "from a shell", "HOME": "/Users/x"]
-        #expect(BrainLaunch.environment(base: inherited, instructions: "") == ["HOME": "/Users/x"])
+        let inherited = ["COMPASS_INSTRUCTIONS": "from a shell", "HOME": "/h"]
+        #expect(BrainLaunch.environment(base: inherited, instructions: "") == ["HOME": "/h"])
         #expect(BrainLaunch.environment(base: inherited, instructions: "Mine")["COMPASS_INSTRUCTIONS"] == "Mine")
     }
 
