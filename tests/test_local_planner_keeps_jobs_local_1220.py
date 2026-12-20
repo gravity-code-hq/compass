@@ -42,7 +42,7 @@ def test_defaults_are_hosted():
 
 
 @pytest.mark.parametrize("provider", ["ollama:qwen3-vl:8b", "lmstudio:m", "vllm:m", "openai-compatible:m"])
-def test_a_local_planner_keeps_the_safety_check_and_voice_local(env, provider):
+def test_a_local_planner_defaults_to_offline_checks_and_disabled_voice(env, provider):
     if provider.startswith("openai-compatible"):
         env.setenv("COMPASS_OPENAI_COMPATIBLE_BASE_URL", "http://127.0.0.1:9000/v1")
     cfg = load_config(overrides={"provider": provider})
@@ -108,8 +108,8 @@ def test_named_and_kept_local_cannot_be_set_from_outside(env, tmp_path):
     assert "x" not in cfg.kept_local
 
 
-@pytest.mark.parametrize("stt", ["parakeet:v3", "whisper-local:base", "fake:hello", "off"])
-def test_speech_on_this_computer_is_kept(env, stt):
+@pytest.mark.parametrize("stt", ["fake:hello", "off"])
+def test_disabled_and_scripted_speech_are_kept(env, stt):
     cfg = load_config(overrides={"provider": "ollama:m"})
     cfg.stt, cfg.named = stt, frozenset()
     assert egress.keep_local(cfg) == []
@@ -131,12 +131,12 @@ def test_off_speech_refuses_before_sending():
         asyncio.run(stt.transcribe(b"\x00\x10" * 100, 24000))
 
 
-def test_push_to_talk_with_voice_off_says_where_to_pick_a_model(monkeypatch):
+def test_push_to_talk_with_voice_off_explains_cloud_setup(monkeypatch):
     cfg = Config(provider="ollama:m", stt="off", decider="local")
     err, detail = _listen(cfg, monkeypatch)
     assert err["code"] == "audio"
     assert len(err["message"]) <= OVERLAY_CHARS
-    assert "Settings > Voice" in err["message"]
+    assert "Voice is off" in err["message"] and "cloud transcription" in detail
     assert "Nothing was sent" in detail
 
 

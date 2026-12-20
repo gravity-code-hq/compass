@@ -5,7 +5,7 @@ from contextlib import closing
 from compass import cli
 from compass.providers.fake import FakeProvider
 from compass.tasks import TaskStore
-from test_voice_local import _fake_capture
+from test_voice_cloud import _fake_capture
 
 
 def run_request(monkeypatch, tmp_path, title, script, *, max_turns=3):

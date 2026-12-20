@@ -184,10 +184,10 @@ final class FakeSink: PCMSink {
         for mode: InputMode in [.dryRun, .background, .guide] {
             var cfg = SessionConfig()
             cfg.mode = mode
-            cfg.speech = SpeechSettings(enabled: true, engine: .openai)  // the cloud voice picked, but there is no key
+            cfg.speech = SpeechSettings(enabled: true)  // the cloud voice picked, but there is no key
             cfg.speechKey = { nil }
             let s = ClientSession(config: cfg)
-            #expect(s.speaker is SystemSpeech, "no key: the on-device voice, mode \(mode)")
+            #expect(s.speaker == nil, "no key: silent, mode \(mode)")
             let fake = FakeSpeech()
             s.speaker = fake
             s.handle(sayEnvelope("Search is the field at the top."))
@@ -204,10 +204,8 @@ final class FakeSink: PCMSink {
         #expect(Speech.make(SpeechSettings(enabled: false), openAIKey: { "k" }) == nil)
         #expect(Speech.make(SpeechSettings(), openAIKey: { "k" }) == nil)
         #expect(!SpeechSettings().enabled)
-        // Turned on: the on-device voice, or the cloud voice with a key.
-        #expect(Speech.make(SpeechSettings(enabled: true), openAIKey: { "k" }) is SystemSpeech)
-        #expect(Speech.make(SpeechSettings(enabled: true, engine: .openai), openAIKey: { "  " }) is SystemSpeech)
-        #expect(Speech.make(SpeechSettings(enabled: true, engine: .openai, voice: "nova"), openAIKey: { "k" }) is OpenAISpeech)
+        #expect(Speech.make(SpeechSettings(enabled: true), openAIKey: { "  " }) == nil)
+        #expect(Speech.make(SpeechSettings(enabled: true, voice: "nova"), openAIKey: { "k" })?.voice == "nova")
         // compass-client and other configs without speech stay silent.
         #expect(ClientSession(config: SessionConfig()).speaker == nil)
     }
@@ -290,16 +288,16 @@ final class FakeSink: PCMSink {
         tts.stop()
     }
 
-    @Test func cloudErrorsFallBackAndNeverShowTheKey() async {
-        let fallback = FakeSpeech()
+    @Test func cloudErrorsStaySilentAndNeverShowTheKey() async {
+        let sink = FakeSink()
         let errors = Box<[String]>([])
-        let tts = OpenAISpeech(key: "sk-secret-999", sink: FakeSink(), fallback: fallback, fetch: { _ in
+        let tts = OpenAISpeech(key: "sk-secret-999", sink: sink, fetch: { _ in
             AsyncThrowingStream { $0.finish(throwing: OpenAISpeech.FetchError.status(401)) }
         })
         tts.onError = { errors.value.append($0) }
         tts.speak("hello")
-        await waitUntil { !fallback.spoken.isEmpty }
-        #expect(fallback.spoken == ["hello"])
+        await waitUntil { !errors.value.isEmpty }
+        #expect(sink.chunks.isEmpty)
         #expect(errors.value.first?.contains("HTTP 401") == true)
         #expect(!errors.value.joined().contains("sk-secret"))
     }

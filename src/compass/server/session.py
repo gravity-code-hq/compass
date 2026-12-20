@@ -17,10 +17,8 @@ from PIL import Image
 
 from .. import draw, instant
 from ..app_notes import AppNotes
-from ..audio import local_speech
-from ..audio.local_speech import LocalSpeechError, is_local
 from ..audio.early import EarlyTranscriber, early_enabled
-from ..audio.stt import AudioTooLong, MissingSTTKey, SpeechOff, make_stt, voice_stays_local
+from ..audio.stt import AudioTooLong, MissingSTTKey, SpeechOff, make_stt
 from ..audio.utterance import clean_transcript, heard_speech, is_stop
 from ..brain import BrainConfig
 from ..brain.loop import REFUSED_STUCK
@@ -125,17 +123,10 @@ def _fit(*lines: str) -> str:
     return next((line for line in lines if len(line) <= OVERLAY_CHARS), lines[-1][:OVERLAY_CHARS])
 
 
-def _transcription_error(spec: str, exc: Exception) -> str:
+def _transcription_error(exc: Exception) -> str:
     """Keep the reason visible in the app's 40-character overlay."""
-    import httpx
-
     from ..audio.voice import stt_failure_reason
 
-    if is_local(spec):
-        return "On-device speech failed. Try typing."
-    # Local Whisper wraps transport errors with the server address.
-    if isinstance(exc.__cause__, httpx.TransportError):
-        exc = exc.__cause__
     reason = stt_failure_reason(exc)
     if reason.startswith("HTTP "):
         return f"Transcription failed ({reason})."
@@ -498,9 +489,6 @@ class Session:
             # The app names every company these send data to in its disclosure,
             # including for a brain it did not start (public #1250).
             stt=self.cfg.stt,
-            # Speech-to-text runs on this Mac (whisper-local): the app says
-            # "your voice stays on this Mac" only when its brain reports this.
-            voice_local=voice_stays_local(self.cfg),
             **({"routines": True} if "routines" in self.capabilities else {}),
             **({"owner_proof": self.owner_proof} if self.owner_proof else {}),
         )
@@ -619,39 +607,11 @@ class Session:
                 return  # a bad setting or STT: transcribe at release as before
         self.early.feed(payload, self.audio)
 
-    async def transcribe(self, pcm: bytes) -> str:
-        """The configured speech-to-text. When it cannot transcribe (no key,
-        voice kept local, model not ready, or it failed), a speech model
-        downloaded on this computer is tried next. If that fails too, the
-        error tells the app (`speech_fallback`), which can use Apple's
-        on-device speech. Nothing is sent anywhere on the fallback path."""
-        try:
-            return await make_stt(self.cfg.stt, self.cfg).transcribe(pcm, 24000)
-        except AudioTooLong:
-            raise
-        except Exception as exc:
-            spec = local_speech.downloaded(exclude=self.cfg.stt)
-            if spec is None:
-                raise
-            log(
-                f"push to talk: {self.cfg.stt} could not transcribe ({type(exc).__name__}); using {spec} on this computer"
-            )
-            try:
-                return await make_stt(spec, self.cfg).transcribe(pcm, 24000)
-            except Exception:
-                raise exc from None
-
-    async def heard(self, text: str) -> None:
-        """A transcript the app made on device after this brain could not
-        transcribe the recording: the same path as this brain's own (noise
-        tags dropped, a stop word stops, anything else is the user's task)."""
-        await self.listen(b"", transcript=text)
-
-    async def listen(self, pcm, early=None, transcript: str | None = None):
+    async def listen(self, pcm, early=None):
         try:
             failure = None
-            text = transcript
-            if text is None and early is not None:
+            text = None
+            if early is not None:
                 # Started in the pause before release; None when they spoke
                 # again after it, or it failed: then transcribe it all.
                 text = await early.take()
@@ -659,7 +619,10 @@ class Session:
                     self.telemetry.event("stt_early", wait_ms=round(early.stats.wait_ms, 1))
             if text is None:
                 # Silence is never transcribed (nor sent to a cloud speech service).
-                text = await self.transcribe(pcm) if heard_speech(pcm, 24000) else ""
+                if not heard_speech(pcm, 24000):
+                    text = ""
+                else:
+                    text = await make_stt(self.cfg.stt, self.cfg).transcribe(pcm, 24000)
             # Speech-to-text writes noise as tags ("[BLANK_AUDIO]", "(coughing)"):
             # those are not a request, so nothing is planned for them.
             text = clean_transcript(text)
@@ -682,18 +645,11 @@ class Session:
                     f"No {exc.vendor_label} speech key. See Settings.",
                     "No speech key. See Settings.",
                 ),
-                f"No key for {exc.vendor_label} speech to text. Add it in Settings > Models, or pick "
-                "a speech model on this Mac in Settings > Voice. You can still type.",
-                fallback=True,
+                f"No key for {exc.vendor_label} speech to text. Add it in Settings > Models. You can still type.",
             )
-        except SpeechOff:
-            # public #1220: a local planner sends no voice to a hosted service.
+        except SpeechOff as exc:
             await self.audio_error(
-                _fit("Pick a speech model in Settings > Voice.", "Voice is off. See Settings."),
-                "Your model runs on this computer, so push to talk does not send your voice to a hosted "
-                "speech service. Pick a speech model on this computer in Settings > Voice, or set stt to "
-                "choose one. Nothing was sent. You can still type.",
-                fallback=True,
+                "Voice is off. Check speech settings.", f"{exc}. Nothing was sent. You can still type."
             )
         except AudioTooLong as exc:
             # DeepSeek takes 120 s at most: say so instead of failing silently.
@@ -702,8 +658,6 @@ class Session:
                 f"That was {math.ceil(exc.seconds)} s of speech; {exc.vendor_label} transcribes at most "
                 f"{exc.limit_s:.0f} s at a time. Nothing was sent. Say it in shorter parts, or type it.",
             )
-        except LocalSpeechError as exc:
-            await self.audio_error(_fit(str(exc), "Speech model not ready. See Settings."), exc.detail, fallback=True)
         except MissingKey as exc:
             # Speech was recognized; the model has no key. Same code and words
             # as a typed request, so the app can send the user to Settings.
@@ -711,20 +665,16 @@ class Session:
             await self.emit("error", code="missing_key", message=str(exc))
         except Exception as exc:
             await self.audio_error(
-                failure or _transcription_error(self.cfg.stt, exc),
+                failure or _transcription_error(exc),
                 f"{type(exc).__name__}: {exc}"[:300],
-                fallback=failure is None,  # only when transcription itself failed
             )
 
-    async def audio_error(self, short: str, detail: str, fallback: bool = False) -> None:
+    async def audio_error(self, short: str, detail: str) -> None:
         """A push-to-talk failure: `short` is the whole line the app's overlay
-        shows (at most OVERLAY_CHARS), `detail` the reason, kept for brain.log.
-        `fallback`: this computer's speech-to-text could not transcribe the
-        recording, so the app may transcribe its own copy on device
-        (`speech_fallback`, Apple's on-device speech on macOS)."""
+        shows (at most OVERLAY_CHARS), `detail` the reason, kept for brain.log."""
         self.last_error = detail
         log(f"push to talk: {short} {redact(detail)}" if detail != short else f"push to talk: {short}")
-        await self.emit("error", code="audio", message=short, **({"speech_fallback": True} if fallback else {}))
+        await self.emit("error", code="audio", message=short)
 
     async def receive(self, msg):
         if isinstance(msg, bytes):
@@ -794,24 +744,14 @@ class Session:
                 replay = d.get("replay", False)
                 if not isinstance(replay, bool):
                     raise ValueError("invalid replay flag")
-                spoken = d.get("spoken", False)
-                if not isinstance(spoken, bool) or (spoken and replay):
-                    raise ValueError("invalid spoken flag")
                 required = d.get("routine_only", False)
                 if not isinstance(required, bool) or (
-                    required and (replay or spoken or not routines.match(self.routines, d["text"], exact=True))
+                    required and (replay or not routines.match(self.routines, d["text"], exact=True))
                 ):
                     raise ValueError("unknown routine")
-                if spoken:
-                    # The app's on-device transcript of the push to talk this
-                    # brain could not transcribe (`speech_fallback`): handled
-                    # as speech, with the pointer from its input.audio.end.
-                    await self.heard(d["text"])
-                else:
-                    self.request_pointer = _point(d.get("pointer"))
-                    # Typed by the user, unless it is a History replay: a replayed
-                    # title may be model text, so it never becomes a user task.
-                    await self.start(d["text"], user=not replay)
+                self.request_pointer = _point(d.get("pointer"))
+                # A replayed title may be model text, so it never becomes a user task.
+                await self.start(d["text"], user=not replay)
             case "client.state":
                 held = d.get("held", [])
                 if not isinstance(held, list) or not all(isinstance(k, str) for k in held):
@@ -1462,19 +1402,6 @@ class Session:
                 log(f"refused live.start: {exc}")
                 await self.emit("live.state", on=False, provider=redact(provider[:256]), error=str(exc))
                 raise LiveStartError(str(exc)) from None
-        if voice_stays_local(cfg) and split_spec(spec)[0] != "fake":
-            # Live streams the microphone to its model; "voice stays on this
-            # Mac" (stt = whisper-local) rules that out, so refuse in code.
-            # A speech model the brain runs itself does too, with that switch
-            # off: name the model then (#1237).
-            why = f"{cfg.stt} is in use on this Mac" if is_local(cfg.stt) else "Voice stays on this Mac is on"
-            await self.emit(
-                "live.state",
-                on=False,
-                provider=spec,
-                error=f"{why}: Live mode would stream your voice to its model",
-            )
-            raise ValueError("live mode is off while voice stays on this Mac")
         # The chosen model first, then the same company's fallbacks (a model
         # out of quota or not served yet). A client other than the app gets a
         # fallback only when the brain's config allows it too.

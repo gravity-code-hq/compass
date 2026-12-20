@@ -3,7 +3,7 @@ import CompassClient
 import CompassCore
 import SwiftUI
 
-/// `compass-client overlay-demo [--state listening|thinking|working|waiting|paused|error|done|all] [--seconds N] [--sheet]
+/// `compass-client overlay-demo [--state listening|thinking|working|waiting|paused|error|done|all] [--seconds N]
 ///                   [--theme light|dark] [--frame-file PATH]`
 ///
 /// Shows the real overlay over its own stage window (so screenshots contain
@@ -21,20 +21,6 @@ enum OverlayDemo {
         let seconds = Double(args.options["seconds"] ?? "8") ?? 8
         let main = NSScreen.main!
         let vf = main.visibleFrame
-
-        if args.flags.contains("sheet") || args.options["state"] == "sheet" {
-            let host = NSHostingView(rootView: BuddySheetView())
-            let size = host.fittingSize
-            let w = window(NSRect(x: vf.midX - size.width / 2, y: vf.midY - size.height / 2, width: size.width, height: size.height))
-            w.contentView = host
-            w.orderFrontRegardless()
-            keep.append(w)
-            // The sheet is one window: hand out its id for `screencapture -l`.
-            if let path = args.options["frame-file"] { try? String(w.windowNumber).write(toFile: path, atomically: true, encoding: .utf8) }
-            finish(after: seconds)
-            app.run()
-            return
-        }
 
         // Stage: 600 x 360 in the middle of the main screen.
         let stageRect = NSRect(x: vf.midX - 300, y: vf.midY - 180, width: 600, height: 360)

@@ -58,8 +58,16 @@ extension AppState {
 
     /// A key was saved for `account`. On the Demo model this selects that
     /// key's provider, so Demo never silently stays on; then the brain restarts.
-    func keySaved(account: String) {
+    func keySaved(account: String, selectProvider: Bool = false) {
         AppState.keyPresence.clear()
+        // Onboarding commits the choice only once the key is safely stored.
+        if selectProvider, let name = BrainLaunch.providers.first(where: { $0.keyAccount == account })?.name {
+            providerPickedForMe = false
+            if provider != name {
+                chooseModel(name)
+                return
+            }
+        }
         if let name = ModelChoice.providerAfterSavingKey(current: provider, account: account) {
             provider = name
             model = ModelChoice.preselectedModel(provider: name)
@@ -236,26 +244,23 @@ extension AppState {
         return data
     }
 
-    /// Onboarding's agent page: run every agent CLI's own status command at
-    /// once (`codex login status`, `claude auth status`, `agy login --status`),
-    /// each with its own deadline. Only categories are kept; no credential
-    /// file of any of them is opened. Codex's answer also updates the ChatGPT plan state.
+    /// Only ChatGPT uses a CLI sign-in. The other rows use Keychain status.
     func checkAgentAccounts() {
         let env = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        agentAccounts = Dictionary(uniqueKeysWithValues: AgentCLI.allCases.map { ($0, AgentAccount.checking) })
+        agentAccounts = [.codex: .checking]
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let nvm = (try? FileManager.default.contentsOfDirectory(atPath: home + "/.nvm/versions/node"))?
                 .map { "\(home)/.nvm/versions/node/\($0)/bin" } ?? []
-            let found = AgentAccounts.detect(env: env, home: home, nvmBins: nvm)
+            let found = AgentAccounts.check(.codex, env: env, home: home, nvmBins: nvm)
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.agentAccounts = found
-                switch found[.codex] {
-                case .signedIn?: self.chatgptSignIn = .chatgpt
-                case .apiKeyOnly?: self.chatgptSignIn = .apiKey
-                case .signedOut?: self.chatgptSignIn = .signedOut
-                case .missing?: self.chatgptSignIn = .missing
+                self.agentAccounts = [.codex: found]
+                switch found {
+                case .signedIn: self.chatgptSignIn = .chatgpt
+                case .apiKeyOnly: self.chatgptSignIn = .apiKey
+                case .signedOut: self.chatgptSignIn = .signedOut
+                case .missing: self.chatgptSignIn = .missing
                 default: self.chatgptSignIn = .unknown
                 }
             }

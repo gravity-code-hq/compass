@@ -6,7 +6,7 @@ import CompassCore
 //
 //   compass-client connect [--brain URL] [--mode background|dry-run|drive|guide] [--target-app NAME] [--capture screen|app]
 //               [--confirmations on|off] [--fps 4] [--text "task"] [--overlay] [--drive-consent] [--once SECONDS]
-//               [--tts system|openai|off]
+//               [--tts openai|off]
 //               [--live [--live-provider gemini-live:gemini-4-live] [--speak]]
 //   compass-client act [--mode ...] [--target-app NAME] LINE...      run lines locally (no brain)
 //   compass-client ax --app NAME [--depth N]                         print the AX tree
@@ -25,7 +25,7 @@ struct Args {
 
     init(_ argv: [String]) {
         var i = 0
-        let flagNames: Set<String> = ["overlay", "drive-consent", "json", "no-capture", "help", "no-ax", "sheet", "in-app-frame", "full-display", "live", "speak", "rect"]
+        let flagNames: Set<String> = ["overlay", "drive-consent", "json", "no-capture", "help", "no-ax", "in-app-frame", "full-display", "live", "speak", "rect"]
         while i < argv.count {
             let a = argv[i]
             if a.hasPrefix("--") {
@@ -64,7 +64,7 @@ usage: compass-client <command> [options]
   locate        print an element's center in frame pixels
   read          print an element's value
   elements      print the element table the client sends; act on it by id
-  overlay-demo  show the overlay states (companion, bubble, pill, ink)
+  overlay-demo  show the overlay states (bubble, pill, ink)
   draw-shots    render every drawing over FixtureApp offscreen (PNG files)
   doctor       check permissions and displays
   update       check, download, install or roll back an update

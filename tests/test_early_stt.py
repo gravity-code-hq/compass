@@ -168,18 +168,9 @@ def test_no_event_loop_means_no_early_run():
     assert early.stats.started == 0
 
 
-@pytest.mark.parametrize(
-    "stt,mode,expected",
-    [
-        ("openai:gpt-4o-mini-transcribe", "auto", False),
-        ("whisper-local", "auto", True),
-        ("whisper:small", "auto", True),
-        ("openai:gpt-4o-mini-transcribe", "on", True),
-        ("whisper-local", "off", False),
-    ],
-)
-def test_auto_is_on_only_when_speech_stays_on_this_computer(stt, mode, expected):
-    assert early_enabled(Config(stt=stt, stt_early=mode)) is expected
+def test_early_transcription_requires_opt_in():
+    assert not early_enabled(Config())
+    assert early_enabled(Config(stt_early="on"))
 
 
 def test_an_unknown_setting_is_an_error():
@@ -191,7 +182,7 @@ def test_an_unknown_setting_is_a_config_error_naming_the_choices(monkeypatch):
     from compass.config import ConfigError, load_config
 
     monkeypatch.setenv("COMPASS_STT_EARLY", "sometimes")
-    with pytest.raises(ConfigError, match="stt_early must be auto, on or off"):
+    with pytest.raises(ConfigError, match="stt_early must be on or off"):
         load_config(overrides={})
     monkeypatch.setenv("COMPASS_STT_EARLY", " ON ")
     assert load_config(overrides={}).stt_early == "on"
@@ -246,7 +237,7 @@ def test_early_transcription_is_off_for_cloud_speech_by_default(monkeypatch):
 
     async def run():
         async with client() as (ws, s):
-            assert s.cfg.stt_early == "auto"  # stt is fake:search, not local
+            assert s.cfg.stt_early == "off"
             seq = 1
             for chunk in (voiced(500), quiet(400)):
                 for i in range(0, len(chunk), 960):

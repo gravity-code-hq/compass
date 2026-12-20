@@ -4,54 +4,75 @@ import SwiftUI
 
 /// Where a pasted key is: not checked yet, being checked, or the answer.
 enum KeyCheckPhase: Equatable {
-    case idle, checking
+    case idle, checking, savedUnchecked
     case done(KeyCheck.Verdict)
 }
 
-/// Step 1, Agent: accounts already signed in on this Mac first ("Use
-/// ChatGPT"), then Configure manually (a key into the login Keychain,
-/// checked before it is saved, or Ollama on this Mac), then the Demo model.
-extension OnboardingView {
-    static let manualProviders: [(value: String, title: String)] = [
-        ("OpenAI", "OpenAI"), ("Anthropic", "Anthropic"), ("Gemini", "Gemini"),
-        ("OpenRouter", "OpenRouter"), ("DeepSeek", "DeepSeek"), ("Local", "Ollama"),
-    ]
+enum AgentPage: Equatable {
+    case picker, others, chatGPT, setup(String)
 
-    var chosen: BrainLaunch.Provider { BrainLaunch.provider(named: state.provider) }
-    var hasKey: Bool { chosen.keyAccount.map { state.keyIsSaved($0) } ?? true }
-
-    var checkingAccounts: Bool { state.agentAccounts.isEmpty || state.agentAccounts.values.contains(.checking) }
-    var signedInCLIs: [AgentCLI] { AgentAccounts.signedIn(state.agentAccounts) }
-
-    /// Open when nothing is signed in, or when a manual provider is already
-    /// set up (its key saved, or Ollama). A first run on the default provider
-    /// with no key and a signed-in account keeps it folded: the account comes first.
-    var showManual: Bool {
-        let manual = Self.manualProviders.contains { $0.value == state.provider }
-        return manualOpen ?? (signedInCLIs.isEmpty && !checkingAccounts || manual && hasKey)
-    }
-
-    /// Who receives data with this provider, from the same rule as the
-    /// disclosure (Live off, as it is during setup).
-    func dataLine(_ provider: String) -> String {
-        let model = provider == state.provider ? state.model : ModelChoice.preselectedModel(provider: provider)
-        let r = Disclosure.recipients(provider: provider, model: model, liveProvider: nil,
-                                      openAIKey: state.keyIsSaved("OPENAI_API_KEY"),
-                                      localBaseURL: state.localBaseURL, voiceLocal: state.voiceStaysLocal)
-        return r.isEmpty ? "Data stays on this Mac" : "Data goes to \(Disclosure.list(r))"
-    }
-
-    func pick(_ name: String) {
-        let before = state.provider
-        state.chooseModel(name)  // restarts a running brain (Run onboarding again)
-        if state.provider != before {
-            keyDraft = KeychainDraft()
-            keyCheck = .idle
+    var title: String {
+        switch self {
+        case .picker: return "Choose your AI"
+        case .others: return "Other providers"
+        case .chatGPT: return "ChatGPT"
+        case .setup("Local"): return "Ollama"
+        case .setup(let name): return "\(name) API key"
         }
     }
 
-    /// Under the Demo model. Not "nothing leaves this Mac": with a saved key,
-    /// speech to text and the safety check still go to that company.
+    var parent: AgentPage {
+        switch self {
+        case .setup("OpenAI"), .setup("Anthropic"), .chatGPT, .others, .picker: return .picker
+        case .setup: return .others
+        }
+    }
+}
+
+extension OnboardingView {
+    static let manualProviders: [(value: String, title: String)] = [
+        ("OpenAI", "OpenAI API key"), ("Anthropic", "Claude"), ("Gemini", "Gemini"),
+        ("OpenRouter", "OpenRouter"), ("DeepSeek", "DeepSeek"), ("Local", "Ollama"),
+    ]
+
+    var hasKey: Bool { BrainLaunch.provider(named: state.provider).keyAccount.map(state.keyIsSaved) ?? true }
+
+    var agentBar: some View {
+        HStack {
+            if agentPage == .picker {
+                Text("Compass").font(.system(.title3, weight: .bold)).foregroundStyle(OB.ink)
+                    .obLabel(progressLabel)
+                Spacer()
+                Button("Skip") { move { $0.skip(facts) } }
+                    .buttonStyle(OBTextButton())
+                    .obControl("Skip", hint: skipHint)
+            } else {
+                Button { showAgentPage(agentPage.parent) } label: {
+                    Label("Back", systemImage: "chevron.left").labelStyle(.titleAndIcon)
+                }
+                .buttonStyle(OBTextButton())
+                .keyboardShortcut(.cancelAction)
+                .obControl("Back", hint: "Returns to \(agentPage.parent.title)")
+                Spacer()
+            }
+        }
+        .frame(minHeight: 30)
+    }
+
+    func showAgentPage(_ page: AgentPage) {
+        if agentPage == .chatGPT { state.cancelChatGPTSignIn?() }
+        keyDraft = KeychainDraft()
+        keyCheck = .idle
+        agentPage = page
+    }
+
+    func useProvider(_ name: String) {
+        state.chooseModel(name)
+        showAgentPage(.picker)
+        primary()
+    }
+
+    /// With a saved key, speech to text and the safety check can still use the network.
     static let demoLine = "Demo runs on this Mac and never acts. It shows a plan and where it would act. Pick a real model to get work done."
 
     static let firstLookHint = "A dry run with no model, no key and no permission: Compass turns the words into a "
@@ -88,255 +109,243 @@ extension OnboardingView {
         }
     }
 
-    @ViewBuilder var agentStep: some View {
+    var agentStep: some View {
         VStack(alignment: .leading, spacing: 16) {
-            firstLookSection
-            signedInSection
-            manualSection
-            if state.provider == "Demo" {
-                HStack(spacing: 10) {
-                    OBStatusTag(on: true, onText: "Demo model")
-                    Text(Self.demoLine).font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
-                }
-            } else {
-                Button("Just looking? Use the Demo model") { pick("Demo") }
-                    .buttonStyle(OBTextButton(accent: true))
-                    .obControl("Just looking? Use the Demo model", hint: "A scripted model with no key and no network, for a first look")
+            switch agentPage {
+            case .picker, .others:
+                providerList
+                if agentPage == .others { firstLookSection }
+            case .chatGPT:
+                chatGPTSetup
+            case .setup("Local"):
+                let model = state.provider == "Local" ? state.model : ModelChoice.preselectedModel(provider: "Local")
+                Text(BrainLaunch.localPullHint(model: model)).foregroundStyle(OB.ink2)
+                Button("Use Ollama") { useProvider("Local") }
+                    .buttonStyle(OBPrimaryButton())
+                    .obControl("Use Ollama", hint: "Uses \(model) on this Mac")
+            case .setup(let name):
+                keySetup(BrainLaunch.provider(named: name))
             }
         }
-        // Ask each agent CLI whether it is signed in, once, when this page shows.
+        .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear { if state.agentAccounts.isEmpty && !isStatic { state.checkAgentAccounts() } }
     }
 
-    // MARK: Signed in on this Mac
+    var chatGPTStatus: String {
+        switch state.agentAccounts[.codex] {
+        case .signedIn: return "Signed in"
+        case .checking, nil: return "Checking…"
+        case .missing: return "Codex required"
+        case .unknown, .timedOut: return "Check sign-in"
+        default: return "Sign in"
+        }
+    }
 
-    @ViewBuilder var signedInSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Signed in on this Mac").font(.system(.headline)).foregroundStyle(OB.ink)
-                    .obLabel("Signed in on this Mac").accessibilityAddTraits(.isHeader)
-                Spacer()
+    func providerStatus(_ name: String) -> String {
+        guard let account = BrainLaunch.provider(named: name).keyAccount else { return "On this Mac" }
+        if state.keyIsSaved(account) { return "Saved" }
+        return name == "OpenAI" ? "Add key" : "API key required"
+    }
+
+    var providerList: some View {
+        VStack(spacing: 0) {
+            if agentPage == .picker {
+                providerRow("ChatGPT", icon: "chatgpt", status: chatGPTStatus,
+                            hint: "Use your ChatGPT plan through Codex") {
+                    if state.agentAccounts[.codex] == .signedIn {
+                        useProvider(ChatGPTPlan.providerName)
+                    } else {
+                        showAgentPage(.chatGPT)
+                    }
+                }
+                rowDivider
+            }
+            ForEach(Self.manualProviders, id: \.value) { provider in
+                let page = AgentPage.setup(provider.value)
+                if page.parent == agentPage {
+                    providerRow(provider.title, icon: providerIcon(provider.value), status: providerStatus(provider.value),
+                                hint: "Set up \(page.title)") { showAgentPage(page) }
+                    rowDivider
+                }
+            }
+            if agentPage == .picker {
+                providerRow("Other providers", icon: "ellipsis.circle", hint: "Gemini, OpenRouter, DeepSeek, Ollama or Demo") {
+                    showAgentPage(.others)
+                }
+            } else {
+                providerRow("Demo", icon: "play.circle", status: "Dry run only", hint: Self.demoLine) {
+                    useProvider("Demo")
+                }
+            }
+        }
+        .background(OB.card)
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(OB.line, lineWidth: 1).allowsHitTesting(false))
+    }
+
+    var rowDivider: some View { Rectangle().fill(OB.line).frame(height: 1).accessibilityHidden(true) }
+
+    func providerIcon(_ provider: String) -> String {
+        switch provider {
+        case "Anthropic": return "claude"
+        case "Gemini": return "sparkle"
+        case "OpenRouter": return "arrow.triangle.branch"
+        case "DeepSeek": return "water.waves"
+        case "Local": return "desktopcomputer"
+        default: return "key.horizontal"
+        }
+    }
+
+    @ViewBuilder func providerMark(_ icon: String) -> some View {
+        switch icon {
+        case "chatgpt":
+            Canvas { context, size in
+                context.translateBy(x: size.width / 2, y: size.height / 2)
+                var loop = Path()
+                loop.move(to: CGPoint(x: 0, y: -5.2))
+                loop.addLine(to: CGPoint(x: -9, y: 0))
+                loop.addArc(center: CGPoint(x: -0.6, y: -8.6), radius: 8.4,
+                            startAngle: .degrees(180), endAngle: .degrees(327), clockwise: false)
+                for _ in 0..<6 {
+                    context.stroke(loop, with: .color(OB.ink), style: StrokeStyle(lineWidth: 2, lineJoin: .round))
+                    context.rotate(by: .degrees(60))
+                }
+            }
+        case "claude":
+            ZStack {
+                ForEach(0..<6) { i in
+                    Capsule().fill(Color(nsColor: NSColor(hex: 0xD97757)))
+                        .frame(width: 3.6, height: 34)
+                        .rotationEffect(.degrees(Double(i * 30 + 12)))
+                }
+            }
+        default:
+            Image(systemName: icon).font(.system(size: 28, weight: .medium))
+                .foregroundStyle(icon == "ellipsis.circle" ? OB.ink2 : OB.ink)
+                .scaleEffect(x: icon == "key.horizontal" ? -1 : 1)
+        }
+    }
+
+    func providerRow(_ title: String, icon: String, status: String = "", hint: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 18) {
+                providerMark(icon).frame(width: 36, height: 36)
+                Text(title).font(.system(.title, weight: .semibold)).foregroundStyle(OB.ink)
+                Spacer(minLength: 0)
+                if !status.isEmpty { Text(status).font(.title2).foregroundStyle(OB.ink2) }
+                Image(systemName: "chevron.right").font(.system(.title3, weight: .semibold)).foregroundStyle(OB.ink2)
+            }
+            .padding(.horizontal, 24)
+            .frame(minHeight: agentPage == .picker ? 82 : 64)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .obControl(title, hint: hint, value: status)
+    }
+
+    @ViewBuilder var chatGPTSetup: some View {
+        if state.agentAccounts[.codex] == .checking {
+            Text("Checking for Codex…").foregroundStyle(OB.ink2)
+        } else if state.agentAccounts[.codex] == .signedIn {
+            Button("Continue with ChatGPT") { useProvider(ChatGPTPlan.providerName) }
+                .buttonStyle(OBPrimaryButton())
+                .obControl("Continue with ChatGPT", hint: "Use your ChatGPT plan through Codex")
+        } else {
+            Text(state.chatgptSignIn.summary).foregroundStyle(OB.ink2)
+            ChatGPTSignInControls(state: state)
+            if case .waiting = state.chatgptSigningIn {
+                EmptyView()
+            } else {
                 Button("Check again") { state.checkAgentAccounts() }
                     .buttonStyle(OBTextButton(accent: true))
-                    .disabled(checkingAccounts && !state.agentAccounts.isEmpty)
-                    .obControl("Check again", hint: "Asks the Codex, Claude and Antigravity command line tools again whether they are signed in")
+                    .obControl("Check again", hint: "Checks whether Codex is signed in with ChatGPT")
             }
-            if checkingAccounts {
-                HStack(spacing: 8) {
-                    if isStatic { Image(systemName: "hourglass").foregroundStyle(OB.ink2) } else { ProgressView().controlSize(.small) }
-                    Text("Looking for agents signed in on this Mac").font(.callout).foregroundStyle(OB.ink2)
+        }
+    }
+
+    @ViewBuilder func keySetup(_ provider: BrainLaunch.Provider) -> some View {
+        if let account = provider.keyAccount {
+            if state.keyIsSaved(account) && !keyDraft.replacing {
+                HStack(spacing: 16) {
+                    Button("Use saved key") { useProvider(provider.name) }
+                        .buttonStyle(OBPrimaryButton())
+                        .keyboardShortcut(.defaultAction)
+                        .obControl("Use saved key", hint: "Use the \(provider.name) key saved in Keychain")
+                    Button("Replace key") { keyDraft.beginReplacement(); keyCheck = .idle }
+                        .buttonStyle(OBTextButton())
+                        .obControl("Replace key", hint: "Paste a new \(provider.name) key")
                 }
-                .obLabel("Looking for agents signed in on this Mac")
-            } else if signedInCLIs.isEmpty {
-                Text("No signed-in agent found on this Mac. Set one up below.")
-                    .font(.callout).foregroundStyle(OB.ink2)
-                    .obLabel("No signed-in agent found on this Mac. Set one up below.")
             } else {
-                VStack(spacing: 0) {
-                    ForEach(Array(signedInCLIs.enumerated()), id: \.element) { i, cli in
-                        if i > 0 { Rectangle().fill(OB.line).frame(height: 1).padding(.leading, 58) }
-                        accountRow(cli)
+                Text("Compass checks your key and saves it in your login Keychain.")
+                    .font(.body).foregroundStyle(OB.ink2)
+                Group {
+                    if isStatic {
+                        OBFieldLook(text: "Paste your API key", placeholder: true)
+                    } else {
+                        SecureField("Paste your API key", text: $keyDraft.value)
+                            .textFieldStyle(.roundedBorder).controlSize(.large)
+                            .disabled(keyCheck == .checking)
+                            .onSubmit { if keyDraft.canSave { keyCheck = .checking } }
+                            .onChange(of: keyDraft.value) { _, _ in
+                                if keyDraft.canSave, case .done = keyCheck { keyCheck = .idle }
+                            }
                     }
                 }
-                .background(RoundedRectangle(cornerRadius: 14).fill(OB.card))
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(OB.line, lineWidth: 1))
-            }
-            if !checkingAccounts, [.signedOut, .apiKeyOnly].contains(state.agentAccounts[.codex]) || state.chatgptSigningIn != .idle {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Codex is on this Mac but not signed in with ChatGPT. Sign in to use your ChatGPT plan, with no API key.")
-                        .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
-                    ChatGPTSignInControls(state: state)
-                }
-            }
-            Text("Compass only asks each tool whether it is signed in. It never opens their sign-in files.")
-                .font(.caption).foregroundStyle(OB.ink2)
-        }
-    }
-
-    func accountIcon(_ cli: AgentCLI) -> String {
-        switch cli {
-        case .codex: return "bubble.left.and.text.bubble.right.fill"
-        case .claude: return "asterisk"
-        case .antigravity: return "triangle.fill"
-        }
-    }
-
-    func accountRow(_ cli: AgentCLI) -> some View {
-        let selected: Bool = {
-            switch cli.route {
-            case .provider(let name): return state.provider == name
-            case .manual: return false
-            }
-        }()
-        return HStack(spacing: 12) {
-            Image(systemName: accountIcon(cli)).font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(selected ? OB.actionText : OB.ink)
-                .frame(width: 34, height: 34)
-                .background(RoundedRectangle(cornerRadius: 9).fill(selected ? OB.action : OB.surface))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(cli.accountName).font(.system(.body, weight: .semibold)).foregroundStyle(OB.ink)
-                    Text("Signed in on this Mac").font(.callout).foregroundStyle(OB.ink2)
-                }
-                Text(cli.cardLine).font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
-                if case .provider(let name) = cli.route {
-                    Text(dataLine(name)).font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink)
-                }
-            }
-            .accessibilityElement(children: .combine)
-            Spacer(minLength: 8)
-            if selected {
-                Label("Selected", systemImage: "checkmark.circle.fill")
-                    .font(.system(.callout, weight: .semibold)).foregroundStyle(OB.accentText).labelStyle(.titleAndIcon)
-                    .obLabel("\(cli.accountName): selected")
-            } else {
-                Button(cli.buttonTitle) { use(cli) }
-                    .buttonStyle(OBSecondaryButton())
-                    .obControl(cli.buttonTitle, hint: cli.cardLine)
-            }
-        }
-        .padding(.horizontal, 12).padding(.vertical, 10)
-    }
-
-    func use(_ cli: AgentCLI) {
-        switch cli.route {
-        case .provider(let name): pick(name)
-        case .manual(let name):
-            pick(name)
-            withAnimation(pageAnimation) { manualOpen = true }
-        }
-    }
-
-    // MARK: Configure manually
-
-    @ViewBuilder var manualSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Button { withAnimation(pageAnimation) { manualOpen = !showManual } } label: {
-                Label("Configure manually", systemImage: showManual ? "chevron.down" : "chevron.right")
-                    .labelStyle(.titleAndIcon)
-            }
-            .buttonStyle(OBTextButton())
-            .obControl("Configure manually", hint: "An API key, kept in the Keychain, or a model running on this Mac",
-                       value: showManual ? "Open" : "Closed")
-            if showManual {
-                VStack(alignment: .leading, spacing: 10) {
-                    OBSegments(label: "Provider", options: Self.manualProviders,
-                               selection: Binding(get: { state.provider }, set: { pick($0) }))
-                    if Self.manualProviders.contains(where: { $0.value == state.provider }) {
-                        if state.provider == "Local" {
-                            Text(BrainLaunch.localPullHint(model: state.model))
-                                .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
-                        } else {
-                            keyRow
-                        }
-                        modelRow
-                        ModelPicksNote(provider: state.provider, model: state.model)
-                        Text(dataLine(state.provider)).font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink)
-                    }
-                    if !state.chatgptSignIn.usable, state.chatgptSignIn != .unchecked, state.chatgptSignIn != .missing {
-                        Label("ChatGPT plan: \(state.chatgptSignIn.summary)", systemImage: "info.circle")
-                            .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .padding(14)
-                .background(RoundedRectangle(cornerRadius: 14).fill(OB.card))
-            }
-        }
-    }
-
-    @ViewBuilder var keyRow: some View {
-        if let account = chosen.keyAccount {
-            HStack(spacing: 10) {
-                if hasKey && !keyDraft.replacing {
-                    OBStatusTag(on: true, onText: keyCheck == .done(.notVerified) ? "Key saved, not verified" : "Key saved in Keychain")
-                    Button("Replace") { keyDraft.beginReplacement(); keyCheck = .idle }.buttonStyle(OBTextButton(accent: true))
-                        .obControl("Replace key", hint: "Paste a new \(chosen.name) key")
-                } else {
-                    Group {
-                        if isStatic {
-                            OBFieldLook(text: "Paste your \(chosen.name) key", placeholder: true)
-                        } else {
-                            SecureField("Paste your \(chosen.name) key", text: $keyDraft.value)
-                                .textFieldStyle(.roundedBorder).font(.body)
-                                .onSubmit(checkAndSaveKey)
-                        }
-                    }
-                    .obControl("\(chosen.name) API key", hint: "Checked with \(chosen.name), then saved to the login Keychain, never to a file. Return does this.")
-                    Button(keyCheck == .checking ? "Checking" : "Check and save", action: checkAndSaveKey)
-                        .buttonStyle(OBSecondaryButton())
+                .obControl("Paste your API key", hint: "Checked with \(provider.name) and saved in your login Keychain")
+                HStack(spacing: 16) {
+                    Button(keyCheck == .checking ? "Checking…" : "Save and continue") { keyCheck = .checking }
+                        .buttonStyle(OBPrimaryButton())
                         .disabled(!keyDraft.canSave || keyCheck == .checking)
-                        .obControl("Check and save key", hint: "Asks \(chosen.name) whether the key works (a free request, no screenshot), then saves it to the login Keychain")
-                }
-            }
-            if case .done(let verdict) = keyCheck {
-                HStack(spacing: 10) {
-                    Label(verdict.message, systemImage: verdict.saves ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                        .font(.callout).foregroundStyle(verdict.saves ? OB.ok : OB.ink)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .obLabel(verdict.message)
-                    if (verdict == .unreachable || verdict == .refused) && keyDraft.canSave {
-                        Button("Save without checking") {
-                            saveKey()
-                            if hasKey { keyCheck = .done(.notVerified) }
+                        .obControl("Save and continue", hint: "Checks your key with \(provider.name) and saves it in Keychain")
+                        .task(id: keyCheck) {
+                            if keyCheck == .checking { await checkAndSaveKey(provider) }
                         }
-                        .buttonStyle(OBTextButton(accent: true))
-                            .obControl("Save without checking", hint: "Saves the key to the login Keychain without asking \(chosen.name)")
+                    let path = provider.name == "OpenRouter" ? "openrouter.ai/keys" : provider.keyHint
+                    if let url = URL(string: "https://" + path) {
+                        Button("Get a key") { NSWorkspace.shared.open(url) }
+                            .buttonStyle(OBTextButton(accent: true))
+                            .obControl("Get a key", hint: "Opens \(provider.name) in your browser")
                     }
                 }
             }
             if keyDraft.saveFailed {
-                Label("Could not save to Keychain. Try again.", systemImage: "exclamationmark.triangle.fill")
-                    .font(.callout).foregroundStyle(OB.ink)
-            }
-            Text("Get one at \(chosen.keyHint). Kept as \(account) in your login Keychain.")
-                .font(.callout).foregroundStyle(OB.ink2)
-        }
-    }
-
-    var modelRow: some View {
-        HStack(spacing: 10) {
-            Text("Model").font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
-            Group {
-                if isStatic {
-                    OBFieldLook(text: state.model, mono: true).frame(width: 220)
-                } else {
-                    TextField("Model", text: $state.model).font(.system(.body, design: .monospaced))
-                        .textFieldStyle(.roundedBorder).frame(width: 220)
-                        .onSubmit { state.applyBrainSettings() }  // as in Settings: a running brain picks it up
+                Text("Could not save to Keychain. Try again.").foregroundStyle(OB.ink)
+            } else if keyCheck == .savedUnchecked {
+                Text("Key saved without verification.").foregroundStyle(OB.ink2)
+            } else if case .done(let verdict) = keyCheck {
+                Text(verdict.message).foregroundStyle(OB.ink).obLabel(verdict.message)
+                if (verdict == .unreachable || verdict == .refused) && keyDraft.canSave {
+                    Button("Save without checking") { saveKey(provider, result: .savedUnchecked) }
+                        .buttonStyle(OBTextButton(accent: true))
+                        .obControl("Save without checking", hint: "Save this key in Keychain without verifying it")
                 }
             }
-            .obControl("Model name", hint: "The model id for \(chosen.name). The default is fine.")
         }
     }
 
-    /// Asks the provider whether the key works (one free request, no
-    /// screenshot), then saves it. A refused key is not saved; with no answer
-    /// the user may save it anyway.
-    func checkAndSaveKey() {
-        guard chosen.keyAccount != nil, keyDraft.canSave, keyCheck != .checking else { return }
-        let provider = chosen.name, key = keyDraft.value
-        keyCheck = .checking
-        Task { @MainActor in
-            // Where the brain will send this key: a custom base URL (a gateway) when one is set.
-            let base = KeyCheck.vendor(provider: provider).flatMap { state.brainBaseURL(vendor: $0) }
-            let cleartext = ProcessInfo.processInfo.environment["COMPASS_ALLOW_CLEARTEXT_BASE_URL"] == "1"
-            let verdict = await KeyCheck.check(provider: provider, key: key, baseURL: base, allowCleartext: cleartext,
-                                               send: Self.send)
-            guard state.provider == provider, keyDraft.value == key else { return }  // changed meanwhile
-            keyCheck = .done(verdict)
-            if verdict.saves { saveKey() }
+    func checkAndSaveKey(_ provider: BrainLaunch.Provider) async {
+        let key = keyDraft.value
+        let base = KeyCheck.vendor(provider: provider.name).flatMap { state.brainBaseURL(vendor: $0) }
+        let cleartext = ProcessInfo.processInfo.environment["COMPASS_ALLOW_CLEARTEXT_BASE_URL"] == "1"
+        let verdict = await KeyCheck.check(provider: provider.name, key: key, baseURL: base,
+                                           allowCleartext: cleartext, send: Self.send)
+        // Going back cancels the field's task. Never save a late reply for a discarded draft.
+        guard !Task.isCancelled, agentPage == .setup(provider.name), keyDraft.value == key else { return }
+        if verdict.saves { saveKey(provider, result: .done(verdict)) }
+        else { keyCheck = .done(verdict) }
+    }
+
+    func saveKey(_ provider: BrainLaunch.Provider, result: KeyCheckPhase) {
+        keyCheck = result
+        guard let account = provider.keyAccount,
+              keyDraft.save(using: { KeychainStore.save($0, account: account) }) else { return }
+        state.keySaved(account: account, selectProvider: true)
+        if result == .done(.valid) {
+            showAgentPage(.picker)
+            primary()
         }
     }
 
-    func saveKey() {
-        guard let account = chosen.keyAccount else { return }
-        if keyDraft.save(using: { KeychainStore.save($0, account: account) }) {
-            state.keySaved(account: account)
-        }
-    }
-
-    /// The key check's network: an ephemeral session (no cookies, no cache).
     static func send(_ request: URLRequest) async -> Int? {
         let session = URLSession(configuration: .ephemeral)
         defer { session.finishTasksAndInvalidate() }

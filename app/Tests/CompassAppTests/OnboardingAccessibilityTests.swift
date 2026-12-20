@@ -46,10 +46,8 @@ func onboardingState() -> AppState {
     s.keyIsSaved = { _ in false }
     s.chatgptSignIn = .chatgpt  // no `codex` process in tests
     s.agentAccounts = [.codex: .signedIn, .claude: .missing, .antigravity: .missing]  // no CLI runs in tests
-    s.speechModel = ""
     s.provider = "OpenAI"
     s.model = "gpt-6-luna"
-    s.captureMode = .screen
     s.voiceOn = true
     s.consent = Disclosure.Consent(accepted: Set(s.recipients(includeLive: false)))
     return s
@@ -58,16 +56,13 @@ func onboardingState() -> AppState {
 /// Renders one screen and returns what it gave VoiceOver. Yields the main
 /// actor first, so tests in other suites waiting on the main queue keep running.
 @MainActor
-func spoken(_ step: OnboardingStep, _ state: AppState) async -> [OBAccessibilityLog.Entry] {
+func spoken(_ step: OnboardingStep, _ state: AppState, page: AgentPage = .picker) async -> [OBAccessibilityLog.Entry] {
     try? await Task.sleep(nanoseconds: 2_000_000)
     _ = NSApplication.shared
     OBAccessibilityLog.entries = []
     OBAccessibilityLog.recording = true
     defer { OBAccessibilityLog.recording = false }
-    var install = SpeechInstall()  // no brain is asked in tests
-    for m in LocalSpeechModel.all { install.status(line: "\(m.id) missing") }
-    let r = ImageRenderer(content: OnboardingView(state: state, flow: .walked(to: step), previewGrants: [true, false, false],
-                                                  speechPreview: install)
+    let r = ImageRenderer(content: OnboardingView(state: state, flow: .walked(to: step), previewGrants: [true, false, false], agentPage: page)
         .environment(\.onboardingStatic, true))
     r.scale = 0.25  // only the view bodies matter here, not the pixels
     let image = r.cgImage
@@ -77,14 +72,10 @@ func spoken(_ step: OnboardingStep, _ state: AppState) async -> [OBAccessibility
 
 /// What each screen must give VoiceOver, controls and text.
 let expectedLabels: [OnboardingStep: [String]] = [
-    .agent: ["Step 1 of 3: Agent", "Pick your agent", "See it work first: try scroll down", "Signed in on this Mac", "Use ChatGPT", "Check again",
-             "Configure manually", "Just looking? Use the Demo model", "Skip", "Continue"],
-    .share: ["Step 1 of 3: Agent, what is sent", "What is sent, and to whom", "Compass sends your screen",
-             "Share: Whole screen", "Share: Private mode: one app", "Back", "I understand"],
+    .agent: ["Step 1 of 3: Agent", "Choose your AI", "ChatGPT", "OpenAI API key", "Claude", "Other providers", "Skip"],
     .permissions: ["Step 2 of 3: Permissions", "Let Compass see, hear and act", "Accessibility: ", "Screen Recording: ",
                    "Microphone: ", "Back", "Continue"],
-    .voice: ["Step 3 of 3: Voice", "Talk to it", "to talk, in any app", "Speech to text", "Download Parakeet v3",
-             "Cloud speech to text", "Also speak replies", "Reply voice: On this Mac", "Reply voice: OpenAI",
+    .voice: ["Step 3 of 3: Voice", "Talk to it", "to talk, in any app", "cloud transcription", "Also speak replies",
              "Play a test reply", "Skip", "Continue"],
     .practice: ["Practice, optional", "Try it safely", "Show me", "Practice: ", "on your screen", "Mode: Background",
                 "Mode: Guide", "Press Escape twice to stop everything", "asks first", "to open Compass from any app",
@@ -97,6 +88,9 @@ let expectedLabels: [OnboardingStep: [String]] = [
     for step in OnboardingStep.allCases {
         let entries = await spoken(step, state)
         let labels = entries.map(\.label)
+        if step == .voice {
+            #expect(!labels.contains { $0.contains("Download") || $0.contains("On this Mac") })
+        }
         #expect(entries.contains { $0.control }, "\(step.name): no controls")
         for want in expectedLabels[step] ?? [] {
             #expect(labels.contains { $0.contains(want) }, "\(step.name): nothing labelled \"\(want)\"")
@@ -109,38 +103,96 @@ let expectedLabels: [OnboardingStep: [String]] = [
 }
 
 @MainActor
-@Test func skipIsNeverOfferedOnTheDisclosureOrPermissions() async {
+@Test func skipIsNeverOfferedOnPermissions() async {
     let state = onboardingState()
     for step in OnboardingStep.allCases {
         let offersSkip = await spoken(step, state).contains { $0.control && $0.label == "Skip" }
         #expect(offersSkip == OnboardingFlow.walked(to: step).canSkip, "\(step.name)")
-        if step == .share || step == .permissions { #expect(!offersSkip, "\(step.name) offers Skip") }
+        if step == .permissions { #expect(!offersSkip, "\(step.name) offers Skip") }
     }
 }
 
 @MainActor
-@Test func theDisclosureShownIsTheDisclosureTextWordForWord() async {
+@Test func permissionsAsksForConsentWithoutASharingPicker() async {
     let state = onboardingState()
-    let entries = await spoken(.share, state)
+    state.consent = Disclosure.Consent()
+    #expect(state.captureMode == .screen)
+    let entries = await spoken(.permissions, state)
     #expect(entries.contains { $0.label == state.disclosureText })
+    #expect(entries.contains { $0.control && $0.label == "Agree and continue" })
+    #expect(!entries.contains { $0.control && $0.label.hasPrefix("Share:") })
+    #expect(!state.disclosureAccepted)
 }
 
 @MainActor
-@Test func theAgentPageOffersSignedInAccountsBeforeManualSetup() async {
+@Test func privateModeSurvivesRerunningOnboarding() async {
+    let original = onboardingState()
+    original.onboarded = true
+    original.captureMode = .app
+    original.privateApp = "Safari"
+    let state = AppState(store: original.defaults)
+    state.keyIsSaved = { _ in false }
+    state.consent = Disclosure.Consent()
+    let entries = await spoken(.permissions, state)
+    #expect(!entries.contains { $0.control && $0.label.contains("App to share") })
+    #expect(state.captureMode == .app)
+    #expect(state.sharedApp == "Safari")
+}
+
+@MainActor
+@Test func pickerKeepsChatGPTAndOpenAIKeysSeparate() async {
     let state = onboardingState()
-    var labels = await spoken(.agent, state).map(\.label)
-    #expect(labels.contains("Use ChatGPT") && labels.contains("Configure manually"))
-    // Folded while an account is signed in and no key is saved: no key field yet.
-    #expect(!labels.contains("OpenAI API key"))
-    // Nothing signed in: the manual setup is open, with the checked key field.
-    state.agentAccounts = [.codex: .signedOut, .claude: .missing, .antigravity: .timedOut]
-    labels = await spoken(.agent, state).map(\.label)
-    #expect(!labels.contains("Use ChatGPT"))
-    #expect(labels.contains("No signed-in agent found on this Mac. Set one up below."))
-    #expect(labels.contains("OpenAI API key") && labels.contains("Check and save key"))
-    // A Claude sign-in leads to an Anthropic key, never to the Claude plan.
-    state.agentAccounts = [.codex: .missing, .claude: .signedIn, .antigravity: .missing]
-    labels = await spoken(.agent, state).map(\.label)
-    #expect(labels.contains("Add Anthropic key"))
-    #expect(!labels.contains { $0.hasPrefix("Use Claude") })
+    for saved in [false, true] {
+        state.keyIsSaved = { saved && $0 == "OPENAI_API_KEY" }
+        let view = OnboardingView(state: state)
+        #expect(view.chatGPTStatus == "Signed in")
+        #expect(view.providerStatus("OpenAI") == (saved ? "Saved" : "Add key"))
+        #expect(view.providerStatus("Anthropic") == "API key required")
+        let entries = await spoken(.agent, state)
+        let controls = entries.filter(\.control).map(\.label)
+        #expect(Set(controls) == ["Skip", "ChatGPT", "OpenAI API key", "Claude", "Other providers"])
+        let setup = await spoken(.agent, state, page: .setup("OpenAI")).filter(\.control).map(\.label)
+        #expect(setup.contains("Back"))
+        #expect(setup.contains("Use saved key") == saved)
+        #expect(setup.contains("Replace key") == saved)
+        #expect(setup.contains("Paste your API key") == !saved)
+        #expect(setup.contains("Save and continue") == !saved)
+    }
+}
+
+@MainActor
+@Test func providerDetailsAreIndependentOfTheCurrentChoice() async {
+    let state = onboardingState()
+    state.provider = ChatGPTPlan.providerName
+    state.model = "default"
+    state.agentAccounts = [.codex: .signedOut, .claude: .signedIn]
+    state.chatgptSignIn = .signedOut
+    state.keyIsSaved = { $0 == "OPENAI_API_KEY" }
+    let chat = await spoken(.agent, state, page: .chatGPT).map(\.label)
+    #expect(chat.contains("Check again"))
+    #expect(!chat.contains("Continue with ChatGPT"))
+    let claude = await spoken(.agent, state, page: .setup("Anthropic")).map(\.label)
+    #expect(claude.contains("Anthropic API key"))
+    #expect(claude.contains("Paste your API key"))
+    #expect(!claude.contains("Use saved key"))
+    let others = await spoken(.agent, state, page: .others).filter(\.control).map(\.label)
+    #expect(Set(others) == ["Back", "Gemini", "OpenRouter", "DeepSeek", "Ollama", "Demo", "See it work first: try scroll down"])
+    #expect(AgentPage.setup("Gemini").parent == .others)
+    #expect(AgentPage.setup("OpenAI").parent == .picker)
+    #expect(AgentPage.setup("Anthropic").parent == .picker)
+    #expect(state.provider == ChatGPTPlan.providerName && state.model == "default")
+}
+
+@MainActor
+@Test func savingAnOnboardingKeySelectsItsProviderOnce() {
+    let state = onboardingState()
+    state.provider = ChatGPTPlan.providerName
+    var changes = 0
+    state.applyBrainSettings = { changes += 1 }
+    state.keySaved(account: "OPENAI_API_KEY", selectProvider: true)
+    #expect(state.provider == "OpenAI")
+    #expect(state.model == ModelChoice.preselectedModel(provider: "OpenAI"))
+    #expect(changes == 1)
+    state.keySaved(account: "ANTHROPIC_API_KEY")
+    #expect(state.provider == "OpenAI")
 }

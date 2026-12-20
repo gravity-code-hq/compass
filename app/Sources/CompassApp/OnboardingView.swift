@@ -8,22 +8,17 @@ import SwiftUI
 /// 720 x 700, hidden title bar. The agent page and the voice page live in
 /// OnboardingAgentStep.swift and OnboardingVoiceStep.swift.
 ///
-/// Gates kept from before: nothing is captured or sent before the disclosure
-/// is accepted for everyone who would receive data (`AppState.connect()`
-/// still refuses on its own), Skip never passes the disclosure or the
-/// permissions page, and the only thing that can send (a dry run on your own
-/// screen) needs the consent at that moment. A first run that is closed or
-/// relaunched resumes on the page it left (`OnboardingFlow.resume`).
+/// Permissions collects consent for the selected providers. A dry run on
+/// the user's screen checks that consent again before sending anything.
+/// A relaunch resumes setup on the page it left (`OnboardingFlow.resume`).
 struct OnboardingView: View {
     @ObservedObject var state: AppState
     @StateObject var perms = PermissionsModel()
     @StateObject var mic = MicrophonePermission()
-    @StateObject var speech: SpeechModels
     @ViewState var flow: OnboardingFlow
     @ViewState var keyDraft = KeychainDraft()
     @ViewState var keyCheck: KeyCheckPhase = .idle
-    @ViewState var manualOpen: Bool?
-    @ViewState var apps: [String] = []
+    @ViewState var agentPage: AgentPage
     @ViewState var guide: GuidePhase
     @ViewState var guideTask: Task<Void, Never>?
     @ViewState var launchAtLogin = false
@@ -42,14 +37,13 @@ struct OnboardingView: View {
     static let practiceHeight: CGFloat = 168
 
     init(state: AppState, flow: OnboardingFlow = OnboardingFlow(), guide: GuidePhase = .idle,
-         previewGrants: [Bool]? = nil, speechPreview: SpeechInstall? = nil, keyCheck: KeyCheckPhase = .idle,
-         manualOpen: Bool? = nil, finish: @escaping () -> Void = {}) {
+         previewGrants: [Bool]? = nil, keyCheck: KeyCheckPhase = .idle,
+         agentPage: AgentPage = .picker, finish: @escaping () -> Void = {}) {
         self.state = state
         _flow = State(initialValue: flow)
         _guide = State(initialValue: guide)
-        _speech = StateObject(wrappedValue: SpeechModels(preview: speechPreview))
         _keyCheck = State(initialValue: keyCheck)
-        _manualOpen = State(initialValue: manualOpen)
+        _agentPage = State(initialValue: agentPage)
         self.previewGrants = previewGrants
         self.finish = finish
     }
@@ -70,7 +64,6 @@ struct OnboardingView: View {
         .onAppear {
             perms.poll()
             mic.refresh()
-            apps = SettingsView.appChoices(state.privateApp)
             launchAtLogin = state.loginItem.isOn
             launchNote = state.loginItem.note
             if !isStatic { remember(flow.step) }
@@ -112,8 +105,10 @@ struct OnboardingView: View {
         withAnimation(pageAnimation) { flow = f }
     }
 
+    var needsConsent: Bool { flow.step == .permissions && !state.disclosureAccepted }
+
     func primary() {
-        if flow.step == .share { state.acceptDisclosure() }
+        if needsConsent { state.acceptDisclosure() }
         move { $0.next(facts) }
     }
 
@@ -126,24 +121,17 @@ struct OnboardingView: View {
     }
 
     var primaryTitle: String {
-        switch flow.step {
-        case .share: return "I understand"
-        case .practice: return "Done"
-        default: return "Continue"
-        }
+        if needsConsent { return "Agree and continue" }
+        return flow.step == .practice ? "Done" : "Continue"
     }
 
     var primaryEnabled: Bool {
-        switch flow.step {
-        case .share: return !(state.captureMode == .app && state.sharedApp == nil)
-        case .practice: return flow.canFinish(facts)
-        default: return true
-        }
+        flow.step != .practice || flow.canFinish(facts)
     }
 
     var primaryHint: String {
+        if needsConsent { return "Agrees to what is sent and to whom, then goes to Voice" }
         switch flow.step {
-        case .share: return "Agrees to what is sent and to whom, then goes on. Nothing is sent before this."
         case .practice: return "Finishes setup. You can change all of this in Settings."
         case .permissions: return "Goes to Voice"
         default:
@@ -154,12 +142,10 @@ struct OnboardingView: View {
 
     // MARK: - Layout
 
-    /// The sky band with art; the agent and voice pages carry the most and have none.
     var heroHeight: CGFloat {
         switch flow.step {
         case .agent, .voice: return 0
-        case .share: return 160
-        case .permissions: return 132
+        case .permissions: return needsConsent ? 0 : 132
         case .practice: return Self.practiceHeight
         }
     }
@@ -172,16 +158,18 @@ struct OnboardingView: View {
             }
             scrolling {
                 VStack(alignment: .leading, spacing: 0) {
-                    header
-                    stepBody.padding(.top, 14)
+                    header.padding(.top, flow.step == .agent ? 44 : 0)
+                    stepBody.padding(.top, flow.step == .agent ? 32 : 14)
                 }
                 .padding(.horizontal, 40)
                 .padding(.top, 14)
                 .padding(.bottom, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Rectangle().fill(OB.line).frame(height: 1).accessibilityHidden(true)
-            footer.padding(.horizontal, 40).padding(.vertical, 14)
+            if flow.step != .agent {
+                Rectangle().fill(OB.line).frame(height: 1).accessibilityHidden(true)
+                footer.padding(.horizontal, 40).padding(.vertical, 14)
+            }
         }
     }
 
@@ -195,9 +183,15 @@ struct OnboardingView: View {
         }
     }
 
-    /// "Compass" and the three steps, as pills. The step in progress is
-    /// filled; finished ones carry a check (never colour alone).
-    var topBar: some View {
+    @ViewBuilder var topBar: some View {
+        if flow.step == .agent {
+            agentBar
+        } else {
+            progressBar
+        }
+    }
+
+    var progressBar: some View {
         HStack(spacing: 12) {
             Text("Compass").font(.system(.title3, weight: .bold)).foregroundStyle(OB.ink)
                 .accessibilityHidden(true)
@@ -232,7 +226,6 @@ struct OnboardingView: View {
     var progressLabel: String {
         guard let tab = flow.step.tab else { return "All three steps done. Practice, optional." }
         return "Step \(tab.number) of \(OnboardingFlow.tabCount): \(tab.name)"
-            + (flow.step == .share ? ", what is sent" : "")
     }
 
     var header: some View {
@@ -243,10 +236,12 @@ struct OnboardingView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .obLabel(copy.title)
                 .accessibilityAddTraits(.isHeader)
-            Text(copy.subtitle)
-                .font(.system(size: subtitleSize))
-                .foregroundStyle(OB.ink2)
-                .fixedSize(horizontal: false, vertical: true)
+            if !copy.subtitle.isEmpty {
+                Text(copy.subtitle)
+                    .font(.system(size: subtitleSize))
+                    .foregroundStyle(OB.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -279,7 +274,7 @@ struct OnboardingView: View {
 
     var skipHint: String {
         if let target = flow.skipTarget(facts) { return "Keeps the defaults and goes to \(target.name)" }
-        return "Keeps the defaults and finishes setup"
+        return "Review consent on Permissions before continuing"
     }
 
     var footerNote: String? {
@@ -296,13 +291,12 @@ struct OnboardingView: View {
 
     var copy: Copy {
         switch flow.step {
-        case .agent: return Copy(title: "Pick your agent", subtitle: "It plans every step. Use an account already on this Mac, or set one up.")
-        case .share: return Copy(title: "What is sent, and to whom", subtitle: "Nothing leaves your Mac until you agree.")
+        case .agent: return Copy(title: agentPage.title, subtitle: "")
         case .permissions:
             return grantedCount == 3
-                ? Copy(title: "All allowed", subtitle: "Compass can see, hear and act. Nothing more to do here.")
+                ? Copy(title: "All allowed", subtitle: "Compass has all three macOS permissions.")
                 : Copy(title: "Let Compass see, hear and act", subtitle: "Allowed ones fold away. Each button opens the right page in System Settings.")
-        case .voice: return Copy(title: "Talk to it", subtitle: "Pick a speech model to keep your voice on this Mac. Answers appear written on screen.")
+        case .voice: return Copy(title: "Talk to it", subtitle: "Ask a question and see the answer on screen.")
         case .practice: return Copy(title: "Try it safely", subtitle: "Optional. A practice app, right here; nothing on your Mac is touched.")
         }
     }
@@ -310,72 +304,34 @@ struct OnboardingView: View {
     @ViewBuilder var stepBody: some View {
         switch flow.step {
         case .agent: agentStep
-        case .share: shareStep
         case .permissions: permissionsStep
         case .voice: voiceStep
         case .practice: practiceStep
         }
     }
 
-    // MARK: - 1b. What is sent
+    // MARK: - 2. Permissions
 
-    @ViewBuilder var shareStep: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // The disclosure itself, word for word (Disclosure.firstRun).
+    var disclosure: some View {
+        VStack(alignment: .leading, spacing: 6) {
             Text(state.disclosureText)
-                .font(.system(.title3, weight: .medium)).foregroundStyle(OB.ink)
-                .fixedSize(horizontal: false, vertical: true)
+                .font(.system(.body, weight: .medium)).foregroundStyle(OB.ink)
                 .textSelection(.enabled)
                 .obLabel(state.disclosureText)
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 14).fill(OB.card))
-                .overlay(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 2).fill(OB.action).frame(width: 4).padding(.vertical, 14)
-                        .accessibilityHidden(true)
-                }
-            Text(Disclosure.onDeviceSpeech)
-                .font(.callout).foregroundStyle(OB.ink2)
-                .fixedSize(horizontal: false, vertical: true)
             if let new = state.disclosureNewLine {
                 Label(new, systemImage: "exclamationmark.circle.fill")
                     .font(.system(.body, weight: .semibold)).foregroundStyle(OB.ink)
             }
-            HStack(spacing: 12) {
-                Text("Share").font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
-                OBSegments(label: "Share", options: [(CaptureMode.screen, "Whole screen"), (CaptureMode.app, "Private mode: one app")],
-                           selection: $state.captureMode)
-            }
-            if state.captureMode == .app {
-                privateAppRow
-                Text(state.sendingText + ".").font(.callout).foregroundStyle(OB.ink2)
-            } else {
-                Text(Disclosure.privateModeHint + " Turn it on here or later in Settings > Privacy.")
-                    .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
-            }
+            Text(state.captureMode == .screen
+                 ? "Compass sees your whole screen by default. You can limit it to one app in Settings > Privacy."
+                 : state.sendingText)
         }
+        .font(.callout).foregroundStyle(OB.ink2)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12).fill(OB.card))
     }
-
-    var privateAppRow: some View {
-        HStack(spacing: 10) {
-            Text("App to share").font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
-            Group {
-                if isStatic {
-                    OBFieldLook(text: state.privateApp.isEmpty ? "Pick an app" : state.privateApp, placeholder: state.privateApp.isEmpty,
-                                menu: true).frame(width: 220)
-                } else {
-                    Picker("App to share", selection: $state.privateApp) {
-                        Text("Pick an app").tag("")
-                        ForEach(apps, id: \.self) { Text($0).tag($0) }
-                    }
-                    .labelsHidden().frame(width: 220)
-                }
-            }
-            .obControl("App to share in Private mode", hint: "Only this app's windows are sent. The rest is blacked out.")
-        }
-    }
-
-    // MARK: - 2. Permissions
 
     var axGranted: Bool { previewGrants?[0] ?? perms.accessibility }
     var screenGranted: Bool { previewGrants?[1] ?? perms.screen }
@@ -398,6 +354,7 @@ struct OnboardingView: View {
 
     @ViewBuilder var permissionsStep: some View {
         let focus = PermissionFocus.rows(grants)
+        if needsConsent { disclosure.padding(.bottom, 12) }
         VStack(spacing: 10) {
             ForEach(0..<3, id: \.self) { i in
                 if focus[i] == .done {
@@ -408,7 +365,7 @@ struct OnboardingView: View {
             }
         }
         if grantedCount < 3 {
-            Text("Not now? Continue, and turn them on later in Settings > Privacy. If macOS asks to quit and reopen, setup comes back here.")
+            Text("You can turn these on later in Settings > Privacy. If macOS asks to quit and reopen, setup comes back here.")
                 .font(.callout).foregroundStyle(OB.ink2).padding(.top, 12).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -594,7 +551,6 @@ struct OnboardingView: View {
             OB.sky(scheme)
             switch flow.step {
             case .agent, .voice: EmptyView()
-            case .share: ShareArt(recipients: state.shownRecipients, privateApp: state.captureMode == .app ? (state.sharedApp ?? "One app") : nil)
             case .permissions: PermissionsArt(granted: grants)
             case .practice: PracticeStage(phase: guide)
             }

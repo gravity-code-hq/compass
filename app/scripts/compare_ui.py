@@ -14,7 +14,6 @@ from PIL import Image, ImageDraw
 
 # (name, crop box in the 1440 px mock, our screenshot)
 PAIRS = [
-    ("buddy-states", (97, 1182, 1343, 1414), "buddy-states-light.png"),
     ("popover", (97, 1538, 396, 2011), "popover-light.png"),
     ("onboarding", (419, 1526, 870, 1921), "onboarding-light.png"),
     ("say-hi", (893, 1526, 1343, 1921), "onboarding-voice-light.png"),  # the talk shortcut lives on the voice step

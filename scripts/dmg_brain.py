@@ -133,14 +133,6 @@ def _norm(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
-# Extras the DMG brain ships with. local-stt: on-device speech (public #115);
-# shipped here, hashed in the lock, so nothing installs packages at runtime.
-BRAIN_EXTRAS = ("local-stt",)
-# What each shipped extra must import in the staged brain (smoke): a broken
-# speech engine then fails the build instead of the first on-device request.
-EXTRA_IMPORTS = {"local-stt": ("onnxruntime", "onnx_asr", "numpy")}
-
-
 _OPS = {
     "==": lambda a, b: a == b,
     "!=": lambda a, b: a != b,
@@ -175,10 +167,9 @@ def pinned(
     pyproject: Path,
     build: bool = False,
     platform: str = "darwin",
-    extras: tuple[str, ...] = BRAIN_EXTRAS,
     py_minor: str = PY_MINOR,
 ) -> dict[str, str]:
-    """Exact pins of the brain's runtime dependencies and `extras` (name ->
+    """Exact pins of the brain's runtime dependencies (name ->
     version) that apply on sys.platform `platform` with Python `py_minor` (the
     DMG: darwin, its runtime), or with build=True of its build backend
     (build-system.requires)."""
@@ -188,8 +179,7 @@ def pinned(
     if build:
         deps = data["build-system"]["requires"]
     else:
-        optional = data["project"].get("optional-dependencies", {})
-        deps = data["project"]["dependencies"] + [d for name in extras for d in optional[name]]
+        deps = data["project"]["dependencies"]
     out = {}
     for d in deps:
         if not _for_platform(d, platform, py_minor):
@@ -241,19 +231,19 @@ def check_lock(lock: dict[str, tuple[str, list[str]]], pins: dict[str, str], nam
 
 
 # Each hash lock: file, uv's --python-platform, sys.platform for the markers,
-# the extras it ships, and the Python minor version it installs into.
+# and the Python minor version it installs into.
 TARGETS = {
-    "macos": (LOCK, "aarch64-apple-darwin", "darwin", BRAIN_EXTRAS, PY_MINOR),
-    "windows": (WINDOWS_LOCK, "x86_64-pc-windows-msvc", "win32", (), WINDOWS_PY_MINOR),
+    "macos": (LOCK, "aarch64-apple-darwin", "darwin", PY_MINOR),
+    "windows": (WINDOWS_LOCK, "x86_64-pc-windows-msvc", "win32", WINDOWS_PY_MINOR),
 }
 
 
 def target_pins(target: str, root: Path = ROOT) -> dict[str, str]:
     """Runtime and build-backend pins for one TARGETS entry."""
-    _, _, platform, extras, minor = TARGETS[target]
+    _, _, platform, minor = TARGETS[target]
     pyproject = root / "pyproject.toml"
-    return pinned(pyproject, platform=platform, extras=extras, py_minor=minor) | pinned(
-        pyproject, build=True, platform=platform, extras=extras, py_minor=minor
+    return pinned(pyproject, platform=platform, py_minor=minor) | pinned(
+        pyproject, build=True, platform=platform, py_minor=minor
     )
 
 
@@ -269,7 +259,7 @@ def write_lock(root: Path = ROOT, target: str = "macos") -> None:
     """Regenerate a hash lock (scripts/brain-lock.txt for the DMG,
     scripts/brain-lock-windows.txt for the MSI) from pyproject.toml's exact pins
     with uv (hashes from PyPI only, no config files, no resolution of extra deps)."""
-    lock_path, uv_platform, _, _, minor = TARGETS[target]
+    lock_path, uv_platform, _, minor = TARGETS[target]
     lock_file = root / lock_path.relative_to(ROOT)
     pins = target_pins(target, root)
     work = root / "build" / "dmg" / "lock"
@@ -595,7 +585,7 @@ SMOKE_IMPORTS = (
     "mcp",
     "cryptography",
     "pydantic_core",
-) + tuple(m for name in BRAIN_EXTRAS for m in EXTRA_IMPORTS[name])
+)
 
 
 def smoke_code() -> str:
@@ -606,8 +596,7 @@ def smoke_code() -> str:
 
 
 def smoke(py: Path) -> None:
-    """The staged brain imports everything it needs with no outside Python,
-    the shipped extras included."""
+    """The staged brain imports everything it needs with no outside Python."""
     env = {"PATH": "/usr/bin:/bin", "HOME": os.environ.get("HOME", "/")}
     code = smoke_code()
     out = subprocess.run([py, "-I", "-B", "-c", code], capture_output=True, text=True, env=env, cwd="/")

@@ -50,7 +50,9 @@ open app/build/Compass.app
 
 The one-line installer checks the download against the release's `SHA256SUMS` before it installs anything.
 
-The app starts its own brain. Before you pick anything, **See it work first** on the first page runs "scroll down" as a dry run: no model, no key, no permission; nothing is captured and nothing leaves your Mac. Onboarding then asks for three permissions, lets you pick a model and paste its key (saved in your login Keychain), tells you plainly what it will send and to whom (see [What leaves your computer](#what-leaves-your-computer)), then runs a **dry run**: Compass plans steps on your real screen and shows where it would act, and clicks nothing. No key yet? Pick **Demo**, a scripted model that needs no key and no network.
+The app starts its own brain. On **Choose your AI**, select **ChatGPT** to use your plan through Codex, **OpenAI API key** to use a saved key or add one, or **Claude** to use an Anthropic key. Compass saves keys in your login Keychain. For Gemini, OpenRouter, DeepSeek, Ollama or Demo, open **Other providers**.
+
+To try Compass before setup, choose **Other providers → See it work first**. This previews “scroll down” without a model, key or permission. Nothing is captured or sent. After choosing a provider, you can review [what leaves your computer](#what-leaves-your-computer), grant permissions and try a dry run on your screen without clicking anything.
 
 ### Install with an AI agent
 
@@ -66,7 +68,7 @@ git clone https://github.com/gravity-code-hq/compass && cd compass && make app &
 
 Steps for you, in the Compass window that opens:
 
-1. Pick a model and paste its key, or pick **Demo** (no key) or **Local** (Ollama on this Mac).
+1. Choose ChatGPT or a provider with an API key. For Demo or Ollama, open **Other providers**.
 2. Read what is sent and to whom, and accept.
 3. Turn on **Compass** under System Settings > Privacy & Security > Screen & System Audio Recording, then Accessibility (on macOS 27.3 and later this page is called System & App Protection Override), then Microphone. After Screen Recording, choose **Quit & Reopen**.
 4. Hold the talk shortcut (⌃Space by default) and speak, or click the menu bar icon and type.
@@ -132,8 +134,8 @@ flowchart LR
   </picture>
 </p>
 
-- **Native macOS app.** A menu-bar app with push to talk (hold the talk shortcut, ⌃Space by default), an on-screen companion that shows where it is about to act, and four input modes: Dry-run, Background (works inside another app while your pointer stays put), Drive, and Guide (explains, points and draws, never acts). See [The macOS app](#the-macos-app).
-- **Spoken replies, off by default.** Answers are written on screen. Turn on Speak replies (Settings > Voice) and every reply is spoken as it arrives, on your Mac with no key and no network. An OpenAI voice is optional. The talk shortcut (⌃Space by default) or Esc stops it at once.
+- **Native macOS app.** A menu-bar app with push to talk (hold the talk shortcut, ⌃Space by default), an on-screen status pill that moves to where it is about to act, and four input modes: Dry-run, Background (works inside another app while your pointer stays put), Drive, and Guide (explains, points and draws, never acts). See [The macOS app](#the-macos-app).
+- **Spoken replies, off by default.** Turn on Speak replies in Settings > Voice to send reply text to OpenAI for playback. This requires an OpenAI API key. Press Esc to stop playback.
 - **Any model.** One `vendor:model` string picks the planner: OpenAI, Anthropic, Gemini, OpenRouter, Ollama, LM Studio, vLLM or any OpenAI-compatible server. Or your ChatGPT plan, with no API key, through the Codex CLI you already signed in with. No vendor SDKs; every adapter is a thin HTTP client.
 - **The best model by default.** On first launch Compass picks the best working model from the public benchmark ([BENCHMARKS.md](BENCHMARKS.md)), one that passed every safety check, and keeps that pick. A model you choose always wins.
 - **Sign in with ChatGPT (Mac).** One click runs the Codex sign-in and switches to your ChatGPT plan, with the usual disclosure first.
@@ -141,7 +143,6 @@ flowchart LR
 - **Consent before the first frame on Windows and Linux.** The client names every hosted service that gets your screen and sends nothing until you agree.
 - **Continuous screen.** ScreenCaptureKit capture that only sends changed frames, downscaled and timestamped. Retina and multi-display aware. Hide any app from capture with `--exclude-app <bundle id>`.
 - **Voice in.** Live microphone or a WAV file. Partial transcripts are checked while you speak, and the agent starts as soon as the request is complete.
-- **Voice that stays on your Mac.** `--stt whisper-local` (Settings > Voice > "Voice stays on this Mac") turns speech into text on a local Whisper server on 127.0.0.1; other hosts, redirects and proxies are refused. See [Voice that stays on your Mac](#voice-that-stays-on-your-mac).
 - **Speak your language.** `--stt-language es` (or fr, de, pt-BR, ar, hi, zh, ja, ko, ru ...) goes to speech-to-text and tells the planner how to read you; commands stay English.
 - **Instant commands, no model.** "Scroll down", "next tab", "zoom in", "press cmd+t", "click", "type hello", "open Safari", and "again" or "a little more" after a scroll run in about a millisecond with no model call and no key, through the same safety gate and mode as everything else. Anything else goes to the model. See [Command grammar](#command-grammar).
 - **Commands run as they stream.** The planner writes one command per line (`click`, `type`, `press`, `drag`, `scroll`, ...) and each line runs the moment it is complete.
@@ -189,27 +190,17 @@ Talk instead of typing:
 ```bash
 compass run --voice --provider gemini:gemini-3.1-flash-lite           # microphone
 compass run --voice-file hello.wav --provider gemini:gemini-3.1-flash-lite
-compass run --voice-file hola.wav --stt whisper-local --stt-language es   # voice stays on this Mac (below)
+compass run --voice-file hola.wav --stt openai:gpt-4o-mini-transcribe --stt-language es
 compass replay runs/                                                  # timing table of the last run
 ```
 
-### Voice that stays on your Mac
+### Cloud transcription
 
-`--stt whisper-local` (in the app: Settings > Voice > "Voice stays on this Mac") turns speech into text on a Whisper server on this Mac. Compass sends the audio only to a literal loopback address (127.0.0.1 or ::1), never follows a redirect, ignores proxy settings for this call and sends no key. Live mode is refused while it is on, because Live streams the microphone to its model. The text of your request still goes to the model you picked. No model is bundled; install the server once (tested with whisper.cpp v1.9.5, commit `d1be6fde11ac6e0407606b4e42fe72d34add8037`):
+Push to talk sends your recording to a cloud transcription service. The default is OpenAI. Save an OpenAI API key in **Settings > Models** or set `OPENAI_API_KEY` for the CLI. If transcription is unavailable, type your request instead.
 
-```bash
-git clone --depth 1 --branch v1.9.5 https://github.com/ggml-org/whisper.cpp
-cmake -S whisper.cpp -B whisper.cpp/build -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_SERVER=ON -DWHISPER_SDL2=OFF -DWHISPER_CURL=OFF
-cmake --build whisper.cpp/build -j 8 --target whisper-server
-curl -L --fail -o whisper.cpp/models/ggml-base.bin \
-  https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin
-shasum -a 256 whisper.cpp/models/ggml-base.bin   # 60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe
-whisper.cpp/build/bin/whisper-server --host 127.0.0.1 --port 8178 \
-  --inference-path /v1/audio/transcriptions -l auto -m whisper.cpp/models/ggml-base.bin
-compass doctor --stt whisper-local --stt-language es   # does the local server answer?
-```
+Use `--stt-language` to specify the language you speak. Run `compass doctor` to check the service and key without sending audio.
 
-Use a multilingual model (not `.en`) for other languages, and `-l auto` (the server's own default is English). Another port: `COMPASS_WHISPER_LOCAL_BASE_URL=http://127.0.0.1:PORT/v1`. `--stt-language` takes an ISO 639-1 code (`es`, `fr`, `de`, `pt-BR`, `ar`, `hi`, `zh`, `ja`, `ko`, `ru` ...).
+### Per-app notes
 
 Per-app notes are instructions the model follows in one app only. They are sent with a request only while that app is the target app or in front, never for other apps, and they never turn confirmations off. Up to 10 apps, 5 notes each; stored in `~/.compass/app-notes.json`. In the app: Settings > Privacy > Notes for one app, which lists the apps that are running under the names your Mac gives them (so on a French Mac, Mail is Courrier). Set `app_notes = false` in the config to never send them:
 
@@ -240,7 +231,7 @@ Live mode is a preview. Results with real models are still being measured, and t
     <source media="(prefers-color-scheme: light)" srcset="assets/compass-app-popover-light.png">
     <img src="assets/compass-app-popover-light.png" alt="The Compass menu-bar popover: a field to ask Compass to do something with a Control-Space hint, the Dry-run, Background and Drive mode switch, and a running task, Search for Jev, with its finished steps, a Press Search step waiting 3 seconds, and a Stop button." width="360">
   </picture>
-  <img src="assets/compass-app-onboarding-light.png" alt="Compass onboarding, step 4 of 6: Pick a model, with a provider menu, the model name, a field to paste the key into the Keychain, and a link to use the Demo model instead." width="440">
+  <img src="assets/compass-app-onboarding-light.png" alt="Compass onboarding with separate choices for ChatGPT, an OpenAI API key, Claude and other providers." width="440">
 </p>
 
 Compass for Mac is a menu-bar app in `app/` (Swift, macOS 14 or later). It captures the screen, streams it with your voice to the Compass brain, and runs the brain's commands. Build it with the Command Line Tools; Xcode is not needed.
@@ -268,9 +259,7 @@ If short push-to-talk clips are transcribed in the wrong language, add an ISO 63
 stt_language = "fr"
 ```
 
-Restart the brain for the change to take effect (quit and reopen the app if it starts the brain for you). For a brain you start yourself, you can also set `COMPASS_STT_LANGUAGE=fr`. The code goes to speech-to-text (OpenAI, Groq, a compatible server, whisper-local or Gemini) and tells the planner how to read you; Live mode detects the language itself. Leave it unset or empty to keep automatic language detection.
-
-The on-device Canary model uses this setting for English (`en`), French (`fr`), German (`de`) and Spanish (`es`). With `auto` or another language, Canary keeps its usual language preference. On-device Parakeet and Whisper still detect the language themselves.
+Restart the brain for the change to take effect (quit and reopen the app if it starts the brain for you). For a brain you start yourself, you can also set `COMPASS_STT_LANGUAGE=fr`. OpenAI, Groq and Gemini use this language hint, and the planner uses it to interpret your request. DeepSeek and Live mode detect the language automatically.
 
 **Permissions.** Onboarding walks you through each one and opens the right System Settings page.
 
@@ -291,10 +280,10 @@ If screen capture cannot start, the overlay says why. Check Screen Recording for
 
 | Mode | What it does | Your pointer | When you touch the mouse or keyboard |
 |---|---|---|---|
-| Dry-run | Plans the input and shows the companion at the target. Posts nothing. | untouched | the current command stops |
+| Dry-run | Plans the input and moves the status pill to the target. Posts nothing. | untouched | the current command stops |
 | Background (app default) | Acts in the app it is working on through Accessibility (press, focus, insert text), else sends input to that app only. Another app can stay in front. | never moves | nothing: keep working in other apps |
 | Drive | Uses the real mouse and keyboard, like a person. Needs "Allow Drive mode" in Settings. | moves | you take over: the command stops and held keys and buttons are released |
-| Guide | Answers "how do I...?" out loud, then flies the companion to the right spot with a label and can circle, highlight or draw an arrow. Never clicks or types: the app refuses every acting command in this mode. | never moves | nothing: you are meant to follow along |
+| Guide | Answers "how do I...?" out loud, then marks the right spot with a label and can circle, highlight or draw an arrow. Never clicks or types: the app refuses every acting command in this mode. | never moves | nothing: you are meant to follow along |
 
 In Drive and Dry-run, moving the mouse or typing can interrupt a request while the model is still planning. Use the confirmation prompt normally when Compass asks for approval.
 
@@ -302,12 +291,6 @@ In every mode, **Esc twice** within one second stops everything. Actions that ne
 
 <p align="center">
   <img src="assets/compass-app-confirm-light.png" alt="A confirmation pill over a Directory window: Press Search in 30 seconds, with Cancel and Now buttons, while the paused Compass companion waits on the Search button." width="600">
-</p>
-
-The companion shows what Compass is doing at a glance:
-
-<p align="center">
-  <img src="assets/compass-app-states-dark.png" alt="The Compass companion in seven states: Idle follows your cursor, Listening shows rings that follow your voice, Thinking shimmers, Working flies and leaves a trail, Paused is amber and still, Error shakes once with a plain message, Done has landed and verified.">
 </p>
 
 In Background mode, Compass checks that Cmd+A selected the entire text field before replacing its contents.
@@ -387,18 +370,7 @@ With `run --voice`, Compass keeps listening if speech-to-text fails or the decis
 
 With `run --voice-file`, the decision model checks whether you were addressing Compass. If the model gives no answer, Compass skips that utterance and keeps listening. When the file ends without an accepted request, the command exits with code 3 if transcription or a decision failed, or code 1 for silence or background speech alone.
 
-Speech-to-text (`--stt`) for push to talk: `openai:gpt-4o-mini-transcribe` by default, `deepseek:asr`, `gemini:<model>`, or on this computer, with no key (table below). `compass serve` and the app use `deepseek:asr` by themselves when DeepSeek is the model and no OpenAI key is set.
-
-| Model | Download | Notes |
-|---|---|---|
-| `parakeet:v3` | 670 MB | recommended, 25 European languages |
-| `canary:180m-flash` | 580 MB | English, French, German or Spanish, selected with `stt_language` or your system preference |
-| `whisper:small` | 250 MB | 99 languages, weaker on single words |
-| `whisper:turbo` | 1.1 GB | 99 languages, slow on Intel Macs |
-
-In the app, download and pick one in Settings > Voice. From the command line: `compass speech-model install parakeet:v3`, then `compass serve --stt parakeet:v3`. The speech engine (ONNX Runtime, about 121 MB) comes with Compass.dmg; a source install adds it when its Python is 3.12 or 3.13 (`make app`, or `pip install -e '.[local-stt]'`). Nothing installs Python packages later: Settings > Voice only downloads the model. While a model here is in use, your voice stays on this Mac and Live mode stays off. Files come from Hugging Face, pinned to a revision and checked by SHA-256; a copy already downloaded by Handy is reused. After that, transcription is offline. Parakeet and Canary are by NVIDIA (CC BY 4.0), Whisper by OpenAI; the ONNX files are by istupakov and onnx-community.
-
-To remove a downloaded model, run `compass speech-model remove <model>`, for example `compass speech-model remove parakeet:v3`. If Windows says a file is in use, close the program using the model and retry. The command prints `missing` once the model folder is gone.
+Cloud transcription defaults to `openai:gpt-4o-mini-transcribe`. You can also pass `--stt deepseek:asr`, `--stt gemini:<model>` or `--stt groq:<model>` with the corresponding API key. Transcription uses each service’s standard endpoint. When DeepSeek is your planner and the default OpenAI key is missing, the app and `compass serve` use DeepSeek for transcription. With a local planner, explicitly set `stt` in your config to enable cloud transcription.
 
 Keys are read from environment variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, ...) at call time and never written to disk. Use another variable name with `--key-env anthropic=MY_CLAUDE_KEY`. See `.env.example`.
 
@@ -421,7 +393,7 @@ From releasing the talk keys to the first acknowledged action, 20 runs each on a
 | Type into a field (element command) | 46 ms p50, 56 ms p95 | 1,232 ms p50, 1,408 ms p95 |
 | Click a pixel (waits for the safety decision) | 45 ms p50, 49 ms p95 | 1,678 ms p50, 1,816 ms p95 |
 
-The model adds its time to first token: 1.2 s median for Gemini 3.1 Flash Lite through OpenRouter in our live runs. A pixel click also waits for one safety decision, about 0.4 s median on the OpenAI Decisions API; typing one plain line into an ordinary text field is checked locally instead, in microseconds. Speech to text is not included: add the time of the speech model you pick. Live mode (Gemini Live by default) hears, sees and answers in one session and is not in these numbers. Raw runs and the full tables: [BENCHMARKS.md](BENCHMARKS.md), "Push to talk".
+The model adds its time to first token: 1.2 s median for Gemini 3.1 Flash Lite through OpenRouter in our live runs. A pixel click also waits for one safety decision, about 0.4 s median on the OpenAI Decisions API; typing one plain line into an ordinary text field is checked locally instead, in microseconds. These times exclude cloud transcription. Live mode (Gemini Live by default) hears, sees and answers in one session and is not in these numbers. Raw runs and the full tables: [BENCHMARKS.md](BENCHMARKS.md), "Push to talk".
 
 Measured from the end of speech to feedback, the first action and the first answer: [BENCHMARKS.md](BENCHMARKS.md). The benchmark runs offline with no model or network (`make bench-speed`), and the page is rendered from the committed raw runs.
 
@@ -494,10 +466,10 @@ The Windows and Linux previews do the same in the terminal. A run with `--text` 
 |---|---|---|
 | Your model (OpenRouter, OpenAI, Anthropic, Google, DeepSeek) | Newest frame, task, accessibility text, your notes for the app in use | Once per planning turn |
 | Live model (Google by default, or OpenAI) | Voice and screen | While Live is on: about 1 frame a second while you talk |
-| DeepSeek, if it is your model, no OpenAI key is saved and no speech model on this Mac is selected | Push-to-talk audio | Per push to talk |
-| OpenAI, if its key is saved | Push-to-talk audio, unless a speech model on this Mac is selected; the action and frame for the safety check | Per push to talk; per click or typed text |
+| Cloud transcription service (OpenAI by default, or DeepSeek when using its planner without an OpenAI key) | Push-to-talk audio | Per push to talk |
+| OpenAI, if its key is saved | Reply text for optional spoken replies, and the action and frame for the safety check | Per spoken reply and per safety check |
 
-A local model keeps it all on your Mac. Settings > Privacy switches between the whole screen and Private mode.
+A local planner keeps planning on your Mac. Cloud voice features send audio or reply text to their providers. Settings > Privacy switches between the whole screen and Private mode.
 
 ## Safety
 

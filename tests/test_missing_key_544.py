@@ -12,7 +12,6 @@ from types import SimpleNamespace
 import pytest
 from test_firstrun import ALL_OK, _clear_keys, _send, _session
 
-from compass.audio.stt import make_stt, missing_key
 from compass.cli import _voice_start, doctor_fixes, selected_key_report
 from compass.config import Config
 
@@ -160,10 +159,3 @@ def test_every_no_key_message_starts_the_same_way(monkeypatch):
     assert str(exc.value).startswith(
         "No key for speech to text openai:gpt-4o-mini-transcribe, so nothing was recorded."
     )
-
-
-def test_run_voice_with_a_local_whisper_server_is_not_refused(monkeypatch):
-    """whisper-local takes no key: the #571 preflight must not stop it (one check with transcribe())."""
-    _clear_keys(monkeypatch)
-    assert not missing_key(make_stt("whisper-local", Config()))
-    assert missing_key(make_stt("openai:gpt-4o-mini-transcribe", Config()))

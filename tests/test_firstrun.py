@@ -395,14 +395,12 @@ def test_cli_live_without_a_terminal_aborts_cleanly(monkeypatch, capsys):
     assert "no terminal" in capsys.readouterr().out
 
 
-def test_voice_that_stays_on_this_mac_is_never_moved_to_deepseek(monkeypatch):
-    """whisper-local needs no key, so the DeepSeek dictation fallback never
-    replaces it: the audio stays on this Mac even with DeepSeek as the planner."""
+def test_disabled_voice_is_never_moved_to_deepseek(monkeypatch):
     _clear_keys(monkeypatch)
     monkeypatch.setenv("DEEPSEEK_API_KEY", "x")
-    cfg = Config(provider="deepseek:deepseek-flash", decider="local", stt="whisper-local")
+    cfg = Config(provider="deepseek:deepseek-flash", decider="local", stt="off")
     notes = serve_notes(cfg)
-    assert cfg.stt == "whisper-local" and not any("deepseek:asr" in n for n in notes)
+    assert cfg.stt == "off" and not any("deepseek:asr" in n for n in notes)
     # No DeepSeek key: DeepSeek is not used for anything, voice included.
     monkeypatch.delenv("DEEPSEEK_API_KEY")
     cfg = Config(provider="deepseek:deepseek-flash", decider="local")

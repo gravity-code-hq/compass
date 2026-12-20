@@ -11,7 +11,7 @@ from compass.brain import RunResult
 from compass.config import Config
 from compass.decide import Answer
 
-from test_voice_local import _fake_capture
+from test_voice_cloud import _fake_capture
 
 
 def answer(probability):

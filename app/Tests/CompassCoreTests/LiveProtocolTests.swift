@@ -52,28 +52,6 @@ import Testing
             == ["GEMINI_API_KEY", "OPENAI_API_KEY"])
     }
 
-    @Test func readsTheSpeechModelTool() {
-        let s = LocalSpeechModel.status(line: "whisper:turbo missing")
-        #expect(s?.id == "whisper:turbo" && s?.state == .missing)
-        #expect(LocalSpeechModel.status(line: "other:model ready") == nil && LocalSpeechModel.status(line: "unavailable") == nil)
-        #expect(LocalSpeechModel.named("") == nil && LocalSpeechModel.named("canary:180m-flash") != nil)
-        #expect(SpeechModelState(line: "runtime") == nil && LocalSpeechModel.status(line: "needs-runtime") == nil)
-        #expect(SpeechModelState(line: "progress 0.42") == .downloading(0.42))
-        #expect(SpeechModelState(line: "ready") == .ready && SpeechModelState(line: "missing") == .missing)
-        #expect(SpeechModelState(line: "error Download failed. Try again.") == .failed("Download failed. Try again."))
-        #expect(SpeechModelState(line: "Traceback") == nil && SpeechModelState(line: "progress x") == nil)
-    }
-
-    @Test func aFailedSpeechModelRemovalShowsTheToolsReason() {
-        #expect(SpeechModelState.removalError(succeeded: true, output: ["missing"]) == nil)
-        let why = "Cannot remove the speech model: Permission denied"
-        #expect(SpeechModelState.removalError(succeeded: false, output: ["error " + why]) == why)
-        #expect(SpeechModelState.removalError(succeeded: false, output: ["Traceback", "error " + why, "noise"]) == why)
-        // An older brain, or a crash, prints no reason: still say it failed.
-        #expect(SpeechModelState.removalError(succeeded: false, output: []) == "The speech model could not be removed.")
-        #expect(SpeechModelState.removalError(succeeded: false, output: ["error"]) == "The speech model could not be removed.")
-    }
-
     @Test func sessionCreateAdvertisesLiveCapabilities() throws {
         let c = SessionCreate(displays: [], mode: .background, inputBackend: "pid-events")
         #expect(c.capabilities == ["ax.query", "ax.elements", "live", "voice.out"])

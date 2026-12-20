@@ -353,26 +353,11 @@ public enum BrainLaunch {
             .deletingLastPathComponent().path
     }
 
-    /// Voice settings for the brain the app starts. `local` keeps the audio on
-    /// this Mac: speech-to-text goes to a Whisper server on 127.0.0.1 (the
-    /// brain refuses any other host). `language` is an ISO 639-1 code, "" =
-    /// detect. Command and setting names stay English whatever it is.
+    /// The spoken language for the brain the app starts. Empty means auto-detect.
     public struct Voice: Equatable, Sendable {
-        public var local: Bool
         public var language: String
-        /// A speech model the brain runs on this Mac (LocalSpeechModel id),
-        /// "" = none. When set it is the speech-to-text, whatever `local` says.
-        public var model: String
-        public init(local: Bool = false, language: String = "", model: String = "") {
-            self.local = local
-            self.language = language
-            self.model = model
-        }
+        public init(language: String = "") { self.language = language }
 
-        public static let localSTT = "whisper-local"
-        public static let localURL = "http://127.0.0.1:8178/v1"
-
-        /// Shown in Settings > Voice; English names, codes as Whisper takes them.
         public static let languages: [(code: String, name: String)] = [
             ("", "Detect automatically"), ("en", "English"), ("es", "Spanish"), ("fr", "French"),
             ("de", "German"), ("pt", "Portuguese (Brazil)"), ("ar", "Arabic"), ("hi", "Hindi"),
@@ -382,25 +367,9 @@ public enum BrainLaunch {
         /// Extra `serve` arguments. Only known codes pass, so a stored value
         /// can never inject another flag.
         public var serveArguments: [String] {
-            var out: [String] = []
-            if let m = LocalSpeechModel.named(model) {
-                out += ["--stt", m.id]  // a speech model the brain runs itself
-            } else if local {
-                out += ["--stt", Self.localSTT]
-            }
-            if Self.languages.contains(where: { $0.code == language && !$0.code.isEmpty }) {
-                out += ["--stt-language", language]
-            }
-            return out
+            guard !language.isEmpty, Self.languages.contains(where: { $0.code == language }) else { return [] }
+            return ["--stt-language", language]
         }
-
-        /// Whether the disclosure may say "your voice stays on this Mac" and
-        /// leave out the Live model's company. The setting alone is not
-        /// enough (a brain someone else started ignores it, and our own may
-        /// not have restarted yet): true only when the connected brain
-        /// reported local speech-to-text (`session.created.voice_local`).
-        /// Before it reports, or for an older brain, false.
-        public static func staysLocal(brainReported: Bool?) -> Bool { brainReported == true }
     }
 
     /// Pick the command: the brain bundled in the app (DMG build), then the
@@ -415,14 +384,6 @@ public enum BrainLaunch {
             + extraArguments
         return try pythonCommand(serve, install: install, bundlePath: bundlePath, uvCandidates: uvCandidates,
                                  exists: exists)
-    }
-
-    /// Any `compass-client` subcommand (Settings > Voice runs `speech-model`), with the
-    /// same Python as the brain: the one bundled in the app first.
-    public static func tool(install: Install?, bundlePath: String, uvCandidates: [String], arguments: [String],
-                            exists: (String) -> Bool) throws -> Command {
-        try pythonCommand(["-m", "compass.cli"] + arguments, install: install, bundlePath: bundlePath,
-                          uvCandidates: uvCandidates, exists: exists)
     }
 
     /// The same interpreter search for any `python ARGS` (the updater runs

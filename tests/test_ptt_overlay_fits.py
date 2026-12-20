@@ -7,15 +7,12 @@ whole hint in at most 40 characters, and the longer reason goes to brain.log.
 """
 
 import asyncio
-import socket
 
 import httpx
 import pytest
 from test_server import HEADER, client, send, until
-from test_voice_local import CONNECT_FAILS, FakeWhisper, offline  # noqa: F401  (fixture)
 
 from compass.audio import stt as stt_mod
-from compass.audio.local_speech import NO_RUNTIME, LocalSpeechError
 from compass.config import Config
 from compass.server import session as session_mod
 from compass.server.session import OVERLAY_CHARS, Session
@@ -70,44 +67,6 @@ class _Says:
         return self.text
 
 
-def _closed_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-def test_no_local_whisper_server_fits_and_logs_the_detail(offline, monkeypatch, capsys):  # noqa: F811
-    port = _closed_port()
-    monkeypatch.setenv("COMPASS_WHISPER_LOCAL_BASE_URL", f"http://127.0.0.1:{port}/v1")
-    err, last_error = _listen(Config(stt="whisper-local", provider="fake:scripted", decider="local"), monkeypatch)
-    assert err == {"code": "audio", "message": "No local Whisper server. See Settings.", "speech_fallback": True}
-    assert len(err["message"]) <= LIMIT
-    # The detail is in brain.log (stderr) and last_error, not in the overlay.
-    log = capsys.readouterr().err
-    # Windows times out on a closed loopback port; macOS and Linux refuse the connection.
-    assert any(f"No local Whisper server answers at 127.0.0.1:{port} ({e})" in log for e in CONNECT_FAILS)
-    assert f"127.0.0.1:{port}" in last_error and "Settings > Voice" in last_error
-
-
-@pytest.mark.parametrize(
-    "fake, message",
-    [
-        ({"status": 503, "text": "secret-upstream-detail"}, "Local Whisper error (HTTP 503)."),
-        ({"raw": b"not json"}, "Local Whisper answer unreadable."),
-        ({"status": 307, "location": "http://127.0.0.1:9/elsewhere"}, "Local Whisper redirected (HTTP 307)."),
-    ],
-)
-def test_local_whisper_failures_fit(offline, monkeypatch, fake, message):  # noqa: F811
-    server = FakeWhisper(**fake)
-    monkeypatch.setenv("COMPASS_WHISPER_LOCAL_BASE_URL", server.url)
-    try:
-        err, _ = _listen(Config(stt="whisper-local", provider="fake:scripted", decider="local"), monkeypatch)
-    finally:
-        server.close()
-    assert err["message"] == message and len(message) <= LIMIT
-    assert "secret-upstream-detail" not in err["message"]
-
-
 @pytest.mark.parametrize(
     "exc",
     [
@@ -116,8 +75,6 @@ def test_local_whisper_failures_fit(offline, monkeypatch, fake, message):  # noq
         stt_mod.MissingSTTKey("gemini:gemini-3.5-flash-lite"),
         stt_mod.MissingSTTKey("some-long-vendor-name-here:model"),
         stt_mod.AudioTooLong("DeepSeek", 130.2, 120),
-        LocalSpeechError(NO_RUNTIME),  # on-device model not installed: a long user message
-        LocalSpeechError("x" * 200),
         httpx.ConnectError("refused"),
         httpx.ReadTimeout("slow"),
         httpx.RemoteProtocolError("broken"),
@@ -127,13 +84,11 @@ def test_local_whisper_failures_fit(offline, monkeypatch, fake, message):  # noq
     ids=lambda e: type(e).__name__,
 )
 def test_every_transcription_failure_fits(monkeypatch, capsys, exc):
-    for stt in ("openai:gpt-4o-mini-transcribe", "whisper-local", "parakeet"):
-        err, last_error = _listen(
-            Config(stt=stt, provider="fake:scripted", decider="local"), monkeypatch, stt=_Raises(exc)
-        )
-        assert err["code"] == "audio"
-        assert 0 < len(err["message"]) <= LIMIT, err["message"]
-        assert last_error  # the reason is kept
+    err, last_error = _listen(Config(), monkeypatch, stt=_Raises(exc))
+    assert set(err) == {"code", "message"}
+    assert err["code"] == "audio"
+    assert 0 < len(err["message"]) <= LIMIT, err["message"]
+    assert last_error
     assert "push to talk: " in capsys.readouterr().err
 
 

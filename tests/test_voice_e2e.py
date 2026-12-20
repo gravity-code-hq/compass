@@ -2,17 +2,15 @@
 
 The requests are the `say` WAVs in tests/fixtures/voice (scripts/make_voice_fixtures.py),
 streamed as the app streams the microphone: PCM16 at 24 kHz, then
-input.audio.end. The fake Whisper server on 127.0.0.1 answers with what the
-real whisper.cpp base model wrote for each file (RECORDED, measured with
-scripts/voice_e2e.py), so no model is needed. The client stands in for the
-app bound to FixtureApp in background mode: it acknowledges commands and
-records them. Networking to anything but loopback is blocked throughout.
+input.audio.end. An httpx mock returns a transcript for each file. The
+client stands in for the app and acknowledges the planned commands.
 """
 
 import asyncio
 import io
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -24,7 +22,6 @@ from compass.config import Config
 from compass.providers.fake import FakeProvider
 
 from brain_host import as_brain_host
-from test_voice_local import offline, whisper  # noqa: F401  (fixtures)
 
 FIX = Path(__file__).parent / "fixtures" / "voice"
 SCRIPT = 'click 100 50\ntype "hello"\nsay "I typed hello"\ndone "typed hello"\n'
@@ -231,23 +228,38 @@ def wire(cfg, body, monkeypatch):
     return asyncio.run(run())
 
 
-def local(lang):
-    return Config(provider="fake:scripted", decider="local", stt="whisper-local", stt_language=lang, max_seconds=20)
+@pytest.fixture
+def cloud(monkeypatch):
+    service = SimpleNamespace(text="", posts=[])
+
+    def handler(request):
+        service.posts.append(request)
+        return httpx.Response(200, json={"text": service.text})
+
+    mock = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr("compass.audio.stt.client", lambda _: mock)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    yield service
+    asyncio.run(mock.aclose())
+
+
+def voice_config(lang):
+    return Config(provider="fake:scripted", decider="local", stt_language=lang, max_seconds=20)
 
 
 @pytest.mark.parametrize("lang", ["en", "fr", "ar"])
-def test_spoken_request_reaches_the_planner_and_the_fixture(lang, offline, whisper, monkeypatch):  # noqa: F811
+def test_spoken_request_reaches_the_planner_and_the_fixture(lang, cloud, monkeypatch):
     """Check 1 and 3: the transcript becomes the task, the planner gets it,
     the fixture gets the planned actions, the reply comes back as `say`, and
     nothing leaves the Mac."""
     as_brain_host(monkeypatch, "macos")
-    whisper.text = RECORDED[f"{lang}_open_type"]
+    cloud.text = RECORDED[f"{lang}_open_type"]
 
     async def body(c, created, planner):
         await c.speak(f"{lang}_open_type")
         await c.wait(finished, 10)
         await c.settle()
-        assert created["voice_local"] is True
+        assert created["stt"] == Config().stt
         assert c.of("task.updated")[0]["title"] == RECORDED[f"{lang}_open_type"]
         assert c.of("task.updated")[0]["origin"] == "user"
         assert planner.calls[0]["messages"][1].content.startswith(f"Task: {RECORDED[f'{lang}_open_type']}")
@@ -255,16 +267,18 @@ def test_spoken_request_reaches_the_planner_and_the_fixture(lang, offline, whisp
         assert [s["text"] for s in c.of("say")] == ["I typed hello"]
         assert c.of("error") == []
 
-    wire(local(lang), body, monkeypatch)
-    (req,) = whisper.posts()
-    assert req["fields"]["language"] == lang and req["auth"] is None and req["audio"]["rate"] == 16000
-    assert offline == []
+    wire(voice_config(lang), body, monkeypatch)
+    (req,) = cloud.posts
+    assert str(req.url) == "https://api.openai.com/v1/audio/transcriptions"
+    assert req.headers["authorization"] == "Bearer test-key"
+    assert f'name="language"\r\n\r\n{lang}\r\n'.encode() in req.content
+    assert pcm24(f"{lang}_open_type") in req.content
 
 
 @pytest.mark.parametrize("lang", ["en", "fr", "ar"])
-def test_spoken_stop_when_idle_plans_nothing(lang, offline, whisper, monkeypatch):  # noqa: F811
+def test_spoken_stop_when_idle_plans_nothing(lang, cloud, monkeypatch):
     as_brain_host(monkeypatch, "macos")
-    whisper.text = RECORDED[f"{lang}_stop"]
+    cloud.text = RECORDED[f"{lang}_stop"]
 
     async def body(c, created, planner):
         await c.speak(f"{lang}_stop")
@@ -272,17 +286,16 @@ def test_spoken_stop_when_idle_plans_nothing(lang, offline, whisper, monkeypatch
         await c.settle()
         assert planner.calls == [] and c.lines == [] and c.of("task.updated") == []
 
-    wire(local(lang), body, monkeypatch)
-    assert offline == []
+    wire(voice_config(lang), body, monkeypatch)
 
 
 @pytest.mark.parametrize("how", ["voice-en", "voice-fr", "voice-ar", "esc"])
-def test_stop_mid_task_stops_before_the_next_command(how, offline, whisper, monkeypatch):  # noqa: F811
+def test_stop_mid_task_stops_before_the_next_command(how, cloud, monkeypatch):
     """Check 4: the first command waits for its ack; a spoken "stop" (or Esc
     twice) then ends the task and no later command comes down."""
     as_brain_host(monkeypatch, "macos")
     lang = how.removeprefix("voice-") if how != "esc" else "en"
-    whisper.text = RECORDED[f"{lang}_open_type"]
+    cloud.text = RECORDED[f"{lang}_open_type"]
 
     async def body(c, created, planner):
         c.hold.clear()
@@ -292,7 +305,7 @@ def test_stop_mid_task_stops_before_the_next_command(how, offline, whisper, monk
         if how == "esc":
             await c.send("computer.input.nack", scope="escape", cmd_ids=[], released=[])
         else:
-            whisper.text = RECORDED[f"{lang}_stop"]
+            cloud.text = RECORDED[f"{lang}_stop"]
             await c.speak(f"{lang}_stop")
         await c.wait(paused, start=mark)
         c.hold.set()
@@ -301,16 +314,15 @@ def test_stop_mid_task_stops_before_the_next_command(how, offline, whisper, monk
         assert c.of("task.updated")[-1]["state"] == "stopped"
         assert c.of("say") == [] and c.of("error") == []
 
-    wire(local(lang), body, monkeypatch)
-    assert offline == []
+    wire(voice_config(lang), body, monkeypatch)
 
 
 @pytest.mark.parametrize("name", ["silence", "cough"])
-def test_noise_starts_nothing_and_the_session_still_answers(name, offline, whisper, monkeypatch):  # noqa: F811
+def test_noise_starts_nothing_and_the_session_still_answers(name, cloud, monkeypatch):
     """Check 5: silence is not even transcribed; a cough's "[gunshot]" plans
     nothing. Both say "No speech heard", and the next request still runs."""
     as_brain_host(monkeypatch, "macos")
-    whisper.text = RECORDED[name]
+    cloud.text = RECORDED[name]
 
     async def body(c, created, planner):
         await c.speak(name)
@@ -319,20 +331,19 @@ def test_noise_starts_nothing_and_the_session_still_answers(name, offline, whisp
         assert c.of("error") == [{"code": "audio", "message": "No speech heard"}]
         assert planner.calls == [] and c.lines == [] and c.of("task.updated") == []
         mark = len(c.events)
-        whisper.text = RECORDED["en_open_type"]
+        cloud.text = RECORDED["en_open_type"]
         await c.speak("en_open_type")
         assert (await c.wait(finished, 10, mark))["data"]["state"] == "done"
 
-    wire(local("en"), body, monkeypatch)
-    assert len(whisper.posts()) == (1 if name == "silence" else 2)
-    assert offline == []
+    wire(voice_config("en"), body, monkeypatch)
+    assert len(cloud.posts) == (1 if name == "silence" else 2)
 
 
-def test_a_very_fast_speaker_does_not_crash_the_session(offline, whisper, monkeypatch):  # noqa: F811
-    """Check 5: whisper mishears a 480 wpm request; it is planned like any
+def test_a_very_fast_speaker_does_not_crash_the_session(cloud, monkeypatch):
+    """Check 5: the service mishears a 480 wpm request; it is planned like any
     other request (push to talk is addressed to Compass) and nothing breaks."""
     as_brain_host(monkeypatch, "macos")
-    whisper.text = RECORDED["en_fast"]
+    cloud.text = RECORDED["en_fast"]
 
     async def body(c, created, planner):
         await c.speak("en_fast")
@@ -340,40 +351,26 @@ def test_a_very_fast_speaker_does_not_crash_the_session(offline, whisper, monkey
         assert c.of("task.updated")[0]["title"] == RECORDED["en_fast"]
         assert c.of("error") == []
 
-    wire(local("en"), body, monkeypatch)
-    assert offline == []
+    wire(voice_config("en"), body, monkeypatch)
 
 
-def test_cloud_speech_names_openai_and_sends_the_audio_once(offline, monkeypatch):  # noqa: F811
-    """Check 2 offline: with the default cloud speech-to-text the brain says
-    the audio goes to OpenAI (doctor, before anything is sent), reports
-    voice_local false, and transcribes each request with one call."""
+def test_cloud_speech_names_openai_and_sends_the_audio_once(cloud, monkeypatch):
     as_brain_host(monkeypatch, "macos")
     from compass.cli import voice_check
 
-    posts = []
-
-    def handler(request: httpx.Request):
-        posts.append(str(request.url))
-        return httpx.Response(200, json={"text": RECORDED["en_open_type"]})
-
-    monkeypatch.setattr(
-        "compass.audio.stt.client", lambda base_url="": httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    )
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-0000000000000000")
-    cfg = Config(provider="fake:scripted", decider="local", stt="openai:gpt-4o-mini-transcribe", stt_language="en")
+    cloud.text = RECORDED["en_open_type"]
+    cfg = voice_config("en")
     line, _ = voice_check(cfg)
-    assert "sent to https://api.openai.com/v1" in line and posts == []
+    assert "sent to https://api.openai.com/v1" in line and cloud.posts == []
 
     async def body(c, created, planner):
-        assert created["voice_local"] is False
+        assert created["stt"] == cfg.stt
         await c.speak("silence")  # never sent
         await c.wait(lambda e: e["type"] == "error")
-        assert posts == []
+        assert cloud.posts == []
         await c.speak("en_open_type")
         await c.wait(finished, 10)
         assert c.of("task.updated")[0]["title"] == RECORDED["en_open_type"]
 
     wire(cfg, body, monkeypatch)
-    assert posts == ["https://api.openai.com/v1/audio/transcriptions"]
-    assert offline == []
+    assert len(cloud.posts) == 1

@@ -53,12 +53,7 @@ public enum Disclosure {
         return "\(company) (\(routed) model)"
     }
 
-    /// Brain specs that send nothing anywhere: the offline safety checks, the
-    /// scripted fakes, push to talk turned off, the loopback Whisper server and
-    /// the speech models the brain runs itself (audio/local_speech.py).
-    private static let offlineSpecs: Set<String> = [
-        "local", "heuristic", "none", "fake", "off", "whisper-local", "parakeet", "canary", "whisper",
-    ]
+    private static let offlineSpecs: Set<String> = ["local", "heuristic", "none", "fake", "off"]
     /// Servers the user runs: named only when their address is not loopback.
     private static let selfHosted: [String: String] = [
         "ollama": "Ollama", "lmstudio": "LM Studio", "vllm": "vLLM", "nemotron": "Nemotron", "openai-compatible": "model",
@@ -70,9 +65,8 @@ public enum Disclosure {
 
     /// Who a brain spec sends data to (`session.created.provider`, `decider`
     /// or `stt`): "OpenAI", "OpenRouter (Google model)", "the vLLM server at
-    /// gpu-box.lan". nil when it runs on this Mac (an offline check, a speech
-    /// model the brain runs, a server at a loopback address). A vendor this
-    /// list does not know is named by its own id, never left out.
+    /// gpu-box.lan". Offline checks and loopback servers have no recipient.
+    /// Unknown vendors are named by their own id.
     /// `baseURL`: a self-hosted vendor's address as the brain reads it.
     public static func recipient(spec: String?, baseURL: (String) -> String? = { _ in nil }) -> String? {
         guard let raw = spec?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
@@ -95,10 +89,6 @@ public enum Disclosure {
     /// (push-to-talk speech-to-text and the safety check).
     /// `localBaseURL`: where the Local (Ollama) model runs. Only a loopback
     /// address keeps frames on this Mac; any other host is named.
-    /// `voiceLocal`: the connected brain reported that speech-to-text runs on
-    /// this Mac (`session.created.voice_local`). It refuses Live, so no voice
-    /// goes to the Live model's company and it is not named. OpenAI stays
-    /// named with its key saved: the safety check still uses it.
     /// `decider`: the brain's safety checker spec (`gemini-decision:...`),
     /// named by its company (`deciderCompany`).
     /// `brainSpecs`: the planner, safety check and speech-to-text the
@@ -106,14 +96,14 @@ public enum Disclosure {
     /// A brain the app did not start can use other companies than the app's
     /// settings say (a key in the shell it was started from).
     public static func recipients(provider: String, model: String? = nil, liveProvider: String?, openAIKey: Bool,
-                                  localBaseURL: String? = nil, voiceLocal: Bool = false,
+                                  localBaseURL: String? = nil,
                                   decider: String? = nil,
                                   brainSpecs: [String] = [], baseURL: (String) -> String? = { _ in nil }) -> [String] {
         var out: [String] = []
         func add(_ name: String?) { if let name, !out.contains(name) { out.append(name) } }
         add(plannerName(provider: provider, model: model))
         if BrainLaunch.provider(named: provider).vendor == "ollama" { add(localServer(baseURL: localBaseURL)) }
-        if !voiceLocal, let live = liveProvider, let vendor = live.split(separator: ":").first {
+        if let live = liveProvider, let vendor = live.split(separator: ":").first {
             add(company(vendor: String(vendor)))
         }
         add(deciderCompany(decider))
@@ -202,7 +192,7 @@ public enum Disclosure {
     }
 
     /// A vendor's base URL as the brain the app starts will read it
-    /// (`Config.base_url_unchecked`): COMPASS_<VENDOR>_BASE_URL, else
+    /// (`Config.base_url`): COMPASS_<VENDOR>_BASE_URL, else
     /// `<vendor>` under `[base_urls]` (or `base_urls.<vendor>`) in the config
     /// file. nil when neither is set (the brain's default).
     public static func baseURL(vendor: String, env: [String: String], configText: String?) -> String? {
@@ -220,26 +210,16 @@ public enum Disclosure {
         }
     }
 
-    /// The first-run screen, shown once before any frame is sent. With
-    /// `voiceLocal`, speech becomes text on this Mac and the voice is not sent.
+    /// The first-run screen, shown once before any frame is sent.
     /// With memory on (the default) it also says what memory sends.
-    public static func firstRun(recipients: [String], voiceLocal: Bool = false, memoryOn: Bool = false) -> String {
+    public static func firstRun(recipients: [String], memoryOn: Bool = false) -> String {
         guard !recipients.isEmpty else {
-            let base = "Compass reads your screen, your voice and the text of the app you are using on this Mac only, while it is running."
+            let base = "Compass reads your screen and app text on this Mac only. Push to talk requires a cloud transcription service."
             return memoryOn ? base + " " + memoryLocal : base
         }
-        let base = voiceLocal
-            ? "Compass sends your screen and the text of the app you are using to \(list(recipients)), while it is running. Your voice stays on this Mac."
-            : "Compass sends your screen, your voice and the text of the app you are using to \(list(recipients)), while it is running."
+        let base = "Compass sends your screen, your voice and the text of the app you are using to \(list(recipients)), while it is running."
         return memoryOn ? base + " " + memorySent : base
     }
-
-    static let voiceStays = "; your voice stays on this Mac"
-
-    /// Push to talk's last speech path (CompassClient/OnDeviceSpeech.swift),
-    /// shown under the first-run text: it sends nothing, so it adds no company.
-    public static let onDeviceSpeech =
-        "If your speech setting cannot turn a push to talk into text, Apple's speech recognition does it on this Mac. Nothing is sent for that."
 
     /// Who receives per-app notes: the planner only (they go into its prompt),
     /// named as in `recipients`; for the Local model, its server when that is
@@ -267,12 +247,12 @@ public enum Disclosure {
     /// the Demo model with Live off and no OpenAI key stays on this Mac.
     /// Turning Live on later asks again with it named (`Consent`).
     public static func firstRun(provider: String, model: String?, liveProvider: String, liveOn: Bool,
-                                openAIKey: Bool, localBaseURL: String? = nil, voiceLocal: Bool = false,
+                                openAIKey: Bool, localBaseURL: String? = nil,
                                 memoryOn: Bool = false, decider: String? = nil) -> String {
         firstRun(recipients: recipients(provider: provider, model: model, liveProvider: liveOn ? liveProvider : nil,
-                                        openAIKey: openAIKey, localBaseURL: localBaseURL, voiceLocal: voiceLocal,
+                                        openAIKey: openAIKey, localBaseURL: localBaseURL,
                                         decider: decider),
-                 voiceLocal: voiceLocal, memoryOn: memoryOn)
+                 memoryOn: memoryOn)
     }
 
     /// What the user agreed to: the set of companies named in the disclosure
@@ -336,23 +316,17 @@ public enum Disclosure {
 
     /// The indicator sentence (tooltip, popover, Settings): what is sent, and
     /// to whom; while idle, that it is shared only when you ask.
-    public static func indicator(capture: CaptureMode, targetApp: String?, recipients: [String], active: Bool = true,
-                                 voiceLocal: Bool = false) -> String {
-        let stays = voiceLocal ? voiceStays : ""
+    public static func indicator(capture: CaptureMode, targetApp: String?, recipients: [String], active: Bool = true) -> String {
         switch capture {
         case .screen:
-            if recipients.isEmpty { return "Your screen, voice and app text stay on this Mac" }
-            if voiceLocal {
-                return active ? "Sending your screen and app text to \(list(recipients))\(stays)"
-                    : "Shared with \(list(recipients)) when you ask: your screen and app text\(stays)"
-            }
+            if recipients.isEmpty { return "Your screen and app text stay on this Mac" }
             return active ? "Sending your screen, voice and app text to \(list(recipients))"
                 : "Shared with \(list(recipients)) when you ask: your screen, voice and app text"
         case .app:
             guard let app = targetApp, !app.isEmpty else { return "Private mode: pick an app to share in Settings" }
             if recipients.isEmpty { return "Private: only \(app), and it stays on this Mac" }
-            return active ? "Private: sending only \(app) to \(list(recipients))\(stays)"
-                : "Private: \(app) only, shared with \(list(recipients)) when you ask\(stays)"
+            return active ? "Private: sending only \(app) to \(list(recipients))"
+                : "Private: \(app) only, shared with \(list(recipients)) when you ask"
         }
     }
 }

@@ -33,7 +33,7 @@ struct BrainReportedRecipientsTests {
     @Test func aBrainUsingOpenAIClosesAndAsks() {
         let (state, _, disclosed) = connected(SessionCreated(
             session: "s-hand", provider: "ollama:qwen2.5vl:7b", decider: "openai:gpt-6-luna",
-            stt: "openai:gpt-4o-mini-transcribe", voice_local: false))
+            stt: "openai:gpt-4o-mini-transcribe"))
         #expect(state.recipients(includeLive: false) == ["OpenAI"])
         #expect(state.disclosureText.contains("OpenAI"))
         #expect(!state.disclosureAccepted && state.needsDisclosure && disclosed() == 1)
@@ -48,7 +48,7 @@ struct BrainReportedRecipientsTests {
     @Test func speechToTextAloneIsNamed() {
         let (state, _, _) = connected(SessionCreated(
             session: "s-stt", provider: "ollama:qwen2.5vl:7b", decider: "local",
-            stt: "openai:gpt-4o-mini-transcribe", voice_local: false))
+            stt: "openai:gpt-4o-mini-transcribe"))
         #expect(state.recipients(includeLive: false) == ["OpenAI"])
         #expect(state.session == nil)
     }
@@ -60,7 +60,7 @@ struct BrainReportedRecipientsTests {
     @Test func theDefaultSetupConnectsWithoutAskingAgain() {
         let (state, s, disclosed) = connected(SessionCreated(
             session: "s-app", provider: "openrouter:google/gemini-3.1-flash-lite", decider: "local",
-            stt: "off", voice_local: false), provider: "OpenRouter", model: "google/gemini-3.1-flash-lite")
+            stt: "off"), provider: "OpenRouter", model: "google/gemini-3.1-flash-lite")
         #expect(state.recipients(includeLive: false) == ["OpenRouter (Google model)"])
         #expect(state.disclosureAccepted && disclosed() == 0)
         #expect(state.status == .connected && state.session === s)
@@ -69,7 +69,7 @@ struct BrainReportedRecipientsTests {
     @Test func aBrainThatStaysHereConnects() {
         let (state, s, disclosed) = connected(SessionCreated(
             session: "s-loc", provider: "ollama:qwen2.5vl:7b", decider: "local",
-            stt: "openai:gpt-4o-mini-transcribe", voice_local: true))
+            stt: "off"))
         #expect(state.recipients(includeLive: false).isEmpty)
         #expect(state.disclosureAccepted && disclosed() == 0)
         #expect(state.status == .connected && state.session === s)
@@ -80,9 +80,5 @@ struct BrainReportedRecipientsTests {
         let (state, _, disclosed) = connected(SessionCreated(session: "s-old", provider: "ollama:qwen2.5vl:7b", decider: "local"))
         #expect(state.recipients(includeLive: false) == ["an unknown speech-to-text service"])
         #expect(state.session == nil && disclosed() == 1)
-        // With the voice on this Mac it has nothing to name.
-        let (here, s, _) = connected(SessionCreated(session: "s-old2", provider: "ollama:qwen2.5vl:7b", decider: "local",
-                                                     voice_local: true))
-        #expect(here.status == .connected && here.session === s)
     }
 }

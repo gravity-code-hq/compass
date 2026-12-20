@@ -341,15 +341,10 @@ def _stt_capture(monkeypatch, spec, env=None):
     return text, seen
 
 
-def test_openai_compatible_stt_works_without_a_key(monkeypatch):
-    text, seen = _stt_capture(monkeypatch, "openai-compatible:local-stt")
+def test_groq_transcription_uses_the_cloud_service(monkeypatch):
+    text, seen = _stt_capture(monkeypatch, "groq:whisper-large-v3", {"GROQ_API_KEY": "test-key"})
     assert text == "open notes"
-    assert seen["url"] == "http://localhost:8000/v1/audio/transcriptions"
-    assert seen["auth"] is None  # no "Bearer None" sent to a keyless server
-
-
-def test_openai_compatible_stt_sends_a_key_when_set(monkeypatch):
-    _, seen = _stt_capture(monkeypatch, "openai-compatible:local-stt", {"OPENAI_COMPATIBLE_API_KEY": "test-key"})
+    assert seen["url"] == "https://api.groq.com/openai/v1/audio/transcriptions"
     assert seen["auth"] == "Bearer test-key"
 
 

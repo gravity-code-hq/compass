@@ -1,8 +1,7 @@
 """Everyday spoken requests, first try, with a stub model (docs/bench-everyday.md).
 
-Each request is spoken the way the app sends an on-device transcript
-(`input.text.append`, spoken), to a real brain session over a real
-WebSocket, in Background mode (the app's default). The client is a
+Each request goes through the push-to-talk audio path with a scripted
+transcriber, over a real WebSocket in Background mode. The client is a
 simulated Mac (everyday_mac.FakeMac); the planner is a fixed stub, and every
 network call fails the test. A case passes when its check finds the Mac in
 the right state after the first try.
@@ -72,7 +71,7 @@ async def run_case(case: Case, monkeypatch, timeout: float = 20.0) -> tuple[Fake
     monkeypatch.setattr("compass.server.session.get_provider", lambda *a, **k: model)
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")  # never used: the stub plans
     mac = FakeMac(front=case.front, running=set(case.running), page_scrolls=case.page_scrolls)
-    config = Config(provider="openai:gpt-6-luna", decider="local", stt="fake:search", app_response_timeout_s=0.4)
+    config = Config(provider="openai:gpt-6-luna", decider="local", stt=f"fake:{case.text}", app_response_timeout_s=0.4)
     hub = Hub(config, owner_token=APP_OWNER_TOKEN)
     t0 = time.monotonic()
     seq = 0
@@ -145,7 +144,10 @@ async def run_case(case: Case, monkeypatch, timeout: float = 20.0) -> tuple[Fake
                             await asyncio.sleep(0.01)
                             await show(ws)
 
-            await _send(ws, "input.text.append", text=case.text, spoken=True)
+            # The scripted transcriber releases three words per second of PCM.
+            pcm = b"\x00\x10\x00\xf0" * (12000 * len(case.text.split()))
+            await ws.send(HEADER.pack(2, now(), 1) + pcm)
+            await _send(ws, "input.audio.end")
             try:
                 await asyncio.wait_for(loop(), timeout)
             except TimeoutError:

@@ -163,7 +163,6 @@ def test_session_created_reports_speech_to_text():
     ev = asyncio.run(created())
     assert ev["data"]["decider"] == HOSTED_DECIDER
     assert ev["data"]["stt"] == HOSTED_STT
-    assert ev["data"]["voice_local"] is False
     assert not list(Draft202012Validator(spec).iter_errors(ev)), ev
 
 

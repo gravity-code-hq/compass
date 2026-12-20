@@ -36,6 +36,7 @@ DEFAULT_KEY_ENVS: dict[str, list[str]] = {
     # variable: a key meant for another OpenAI-compatible server never goes
     # to Ollama's address ([keys] ollama = "NAME" picks another variable).
     "ollama": ["OLLAMA_API_KEY"],
+    "groq": ["GROQ_API_KEY"],
     "deepgram": ["DEEPGRAM_API_KEY"],
     "typesafe": ["TYPESAFE_API_KEY"],
     "dashscope": ["DASHSCOPE_API_KEY"],
@@ -54,9 +55,7 @@ DEFAULT_BASE_URLS: dict[str, str] = {
     "lmstudio": "http://localhost:1234/v1",
     "vllm": "http://localhost:8000/v1",
     "openai-compatible": "http://localhost:8000/v1",
-    # Local Whisper server for speech-to-text (README: Voice that stays on your Mac). Loopback only:
-    # audio/stt.py refuses any other host.
-    "whisper-local": "http://127.0.0.1:8178/v1",
+    "groq": "https://api.groq.com/openai/v1",
 }
 
 COMPASS_ENVS = {
@@ -252,16 +251,15 @@ class Config:
     dexter_allow_cleartext: bool = False
 
     # voice
-    stt: str = "openai:gpt-4o-mini-transcribe"  # "whisper-local" keeps the audio on this Mac
+    stt: str = "openai:gpt-4o-mini-transcribe"
     # Spoken language as an ISO 639-1 code ("es", "fr", "pt-BR" -> "pt"); ""
     # = detect. Sent to the transcription call and named in the planner prompt.
     stt_language: str = ""
     partial_every_s: float = 1.0
     # Start transcribing in the pause before push to talk is released (or the
     # VAD closes an utterance), so the transcript is ready sooner
-    # (audio/early.py). "auto": only when speech-to-text stays on this
-    # computer; "on": any vendor (a cloud service may be called twice); "off".
-    stt_early: str = "auto"
+    # (audio/early.py). Opt in because this can double transcription requests.
+    stt_early: str = "off"
 
     # live mode (README: Live mode)
     live_provider: str = "gemini-live:gemini-live-1"
@@ -323,17 +321,11 @@ class Config:
         return None
 
     def base_url(self, vendor: str) -> str:
-        url = self.base_url_unchecked(vendor)
+        env = os.environ.get(f"COMPASS_{vendor.upper().replace('-', '_')}_BASE_URL")
+        url = (env or self.base_urls.get(vendor) or "").rstrip("/")
         if url:
             check_base_url(vendor, url)
         return url
-
-    def base_url_unchecked(self, vendor: str) -> str:
-        """The configured URL before check_base_url. Only for callers with a
-        stricter check of their own (whisper-local: loopback only, in
-        audio/stt.loopback_url)."""
-        env = os.environ.get(f"COMPASS_{vendor.upper().replace('-', '_')}_BASE_URL")
-        return (env or self.base_urls.get(vendor) or "").rstrip("/")
 
     def ollama_think(self, model: str) -> bool:
         """True when config keeps Ollama thinking on for `model`."""
@@ -603,14 +595,10 @@ def load_config(
         )
     if cfg.frames_per_turn < 1:
         raise ConfigError("frames_per_turn must be at least 1 (check COMPASS_FRAMES_PER_TURN or the config file)")
-    early = str(cfg.stt_early or "auto").strip().lower()
-    if early not in ("auto", "on", "off"):
-        raise ConfigError(
-            f"stt_early must be auto, on or off, not {cfg.stt_early!r} (check COMPASS_STT_EARLY or the config file)"
-        )
-    cfg.stt_early = early
-    # public #1220: a planner on this computer keeps the safety check and
-    # speech-to-text on it too, unless the user named a hosted one.
+    cfg.stt_early = str(cfg.stt_early).strip().lower()
+    if cfg.stt_early not in ("on", "off"):
+        raise ConfigError("stt_early must be on or off (check COMPASS_STT_EARLY or the config file)")
+    # A local planner needs an explicit choice before using hosted services.
     from .safety.egress import keep_local
 
     cfg.kept_local = keep_local(cfg)

@@ -338,9 +338,6 @@ pub struct SessionCreated {
     /// The brain's speech-to-text spec. Absent from older brains.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stt: Option<String>,
-    /// Speech-to-text runs on this computer. Absent from older brains.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub voice_local: Option<bool>,
     /// The brain's answer to the owner proof: HMAC-SHA256(token,
     /// "compass owner brain\n" + nonce). Absent when no proof was asked or
     /// the brain holds no token.
@@ -410,10 +407,6 @@ pub struct Say {
 pub struct ErrorEvent {
     pub code: String,
     pub message: String,
-    /// Push to talk only: the brain could not transcribe the recording, so a
-    /// client may transcribe its own copy on device (the Mac app does).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub speech_fallback: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

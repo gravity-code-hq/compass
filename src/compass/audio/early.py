@@ -23,10 +23,8 @@ Only the decision of when to start is new: the same STT object transcribes
 the same audio (minus trailing quiet), so the result goes through the same
 cleaning, stop-word and safety handling as any other transcript.
 
-`stt_early` in the config: "auto" (default) only for speech-to-text that
-stays on this computer (an on-device model or the loopback Whisper server),
-where a discarded early run costs nothing but CPU; "on" for any vendor (a
-cloud service may then be called twice for one request); "off" never.
+Enable `stt_early` with "on". It defaults to "off" because a cloud
+service may be called twice for one request.
 """
 
 from __future__ import annotations
@@ -36,33 +34,19 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from .stt import STT, voice_stays_local
+from .stt import STT
 from .utterance import SILENCE_DBFS
 from .vad import rms_dbfs
 
-MODES = ("auto", "on", "off")
 WINDOW_MS = 30
 
 
-def check_mode(value) -> str:
-    """The stt_early setting, normalized; ValueError with the choices when it is not one."""
-    mode = str(value or "auto").strip().lower()
-    if mode not in MODES:
-        raise ValueError(f"stt_early must be one of {', '.join(MODES)} (got {value!r})")
-    return mode
-
-
 def early_enabled(config) -> bool:
-    """Whether `config` asks for early transcription with its speech-to-text."""
-    mode = check_mode(getattr(config, "stt_early", "auto"))
-    if mode == "off":
-        return False
-    if mode == "on":
-        return True
-    try:
-        return voice_stays_local(config)
-    except Exception:
-        return False
+    """Whether the user opted into early cloud transcription."""
+    mode = str(getattr(config, "stt_early", "off")).strip().lower()
+    if mode not in ("on", "off"):
+        raise ValueError("stt_early must be on or off")
+    return mode == "on"
 
 
 @dataclass

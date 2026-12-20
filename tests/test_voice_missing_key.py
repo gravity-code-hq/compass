@@ -31,10 +31,9 @@ def test_cloud_speech_to_text_without_a_key_is_missing_one(no_keys, spec):
     assert missing_key(make_stt(spec, Config()))
 
 
-def test_keyless_and_scripted_backends_never_miss_a_key(no_keys):
-    assert not missing_key(make_stt("openai-compatible:whisper-1", Config()))
+def test_scripted_backends_never_miss_a_key(no_keys):
     assert not missing_key(make_stt("fake:fixture", Config()))
-    assert not missing_key(SimpleNamespace(name="double"))  # test doubles and local engines
+    assert not missing_key(SimpleNamespace(name="double"))  # test doubles
 
 
 def test_a_set_key_is_not_missing(no_keys, monkeypatch):

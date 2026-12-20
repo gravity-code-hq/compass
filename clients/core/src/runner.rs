@@ -562,7 +562,7 @@ mod tests {
     fn anthropic_brain() -> serde_json::Value {
         serde_json::json!({
             "session": "s_1", "brain": "compass/0.2",
-            "provider": "anthropic:claude-sonnet-5", "decider": "local", "stt": "off", "voice_local": false
+            "provider": "anthropic:claude-sonnet-5", "decider": "local", "stt": "off"
         })
     }
 

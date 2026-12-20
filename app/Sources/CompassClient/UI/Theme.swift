@@ -34,16 +34,6 @@ public enum Theme {
     }
 
     public enum Gradient {
-        public static func colors(for s: BuddyState) -> [Color] {
-            switch s {
-            case .waiting, .paused: return [Palette.hold.opacity(0.85), Palette.hold, Palette.holdDeep]
-            case .error: return [Palette.cutaway.opacity(0.85), Palette.cutaway, Palette.cutaway]
-            default: return [Palette.canopyHi, Palette.canopy, Palette.canopyDeep]
-            }
-        }
-        public static func body(for s: BuddyState) -> LinearGradient {
-            LinearGradient(colors: colors(for: s), startPoint: .topLeading, endPoint: .bottomTrailing)
-        }
         /// Altitude: high (cool) to horizon (warm), for onboarding art.
         public static let altitude = LinearGradient(
             colors: [Color(nsColor: NSColor(hex: 0x8DB3EC)), Color(nsColor: NSColor(hex: 0xC9D3EA)), Color(nsColor: NSColor(hex: 0xF6C9A8)), Color(nsColor: NSColor(hex: 0xF4A27C))],
@@ -80,7 +70,6 @@ public enum Theme {
             reduce ? .easeOut(duration: 0.2) : .spring(response: r, dampingFraction: d)
         }
         public static var snappy: Animation { spring(0.28, 0.82) }
-        public static var buddy: Animation { spring(0.42, 0.72) }
         public static var soft: Animation { spring(0.55, 0.90) }
         public static var pop: Animation { spring(0.32, 0.60) }
     }
@@ -90,23 +79,17 @@ public enum Theme {
     }
 
     public enum Buddy {
-        public static let size: CGFloat = 28
-        public static let tip = CGPoint(x: 3, y: 3)
         public static let tipToCenter = CGSize(width: 13, height: 13)
         public static let restOffset = CGSize(width: 24, height: 20)
-        public static let breathPeriod: Double = 3.6
         public static func flightDuration(_ d: CGFloat) -> Double { min(max(Double(d) / 900, 0.55), 1.2) / speed.factor }
 
-        /// How fast the companion glides to a target (Settings > Drawings).
+        /// How fast the overlay glides to a target (Settings > Drawings).
         public enum Speed: String, CaseIterable, Sendable {
             case slow, normal, fast
             public var factor: Double { self == .slow ? 0.65 : self == .fast ? 1.6 : 1 }
         }
         nonisolated(unsafe) public static var speed: Speed = .normal
         public static func arcLift(_ d: CGFloat) -> CGFloat { min(d * 0.22, 110) }
-        public static let trailSamples = 12
-        public static let trailStep: Double = 0.022
-        public static let maxTilt: Double = 40
         public static let pillGap: CGFloat = 22
     }
 
@@ -116,7 +99,7 @@ public enum Theme {
     }
 }
 
-/// What the Drop shows. One mapping from protocol labels, in one place.
+/// What Compass is doing, as the pill shows it. One mapping from protocol labels, in one place.
 public enum BuddyState: String, CaseIterable, Sendable {
     case idle, listening, thinking, working, waiting, paused, error, done
 

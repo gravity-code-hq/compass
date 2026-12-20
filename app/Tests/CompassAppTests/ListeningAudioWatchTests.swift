@@ -34,7 +34,6 @@ private func watchState(_ mic: FakeMic) -> AppState {
     s.keyIsSaved = { _ in false }
     s.chatgptSignIn = .chatgpt
     s.agentAccounts = [.codex: .signedIn, .claude: .missing, .antigravity: .missing]
-    s.speechModel = ""
     s.provider = "OpenAI"
     s.model = "gpt-6-luna"
     s.captureMode = .screen

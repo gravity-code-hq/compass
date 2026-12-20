@@ -59,9 +59,9 @@ import Testing
     guard let store = UserDefaults(suiteName: suite) else { return }
     store.removePersistentDomain(forName: suite)
     defer { store.removePersistentDomain(forName: suite) }
-    store.set("OpenAI", forKey: "provider")  // an install from before, never touched voice
+    store.set(true, forKey: "voiceOn")  // A previous voice choice never opts someone into cloud playback.
     #expect(!AppState(store: store).voiceOn)
-    store.set(true, forKey: "voiceOn")  // someone who turned it on keeps it
+    AppState(store: store).voiceOn = true
     #expect(AppState(store: store).voiceOn)
 }
 
@@ -74,7 +74,7 @@ import Testing
     store.removePersistentDomain(forName: suite)
     defer { store.removePersistentDomain(forName: suite) }
     #expect(!AppState(store: store).liveVoice)
-    store.set(true, forKey: "voiceOn")
+    store.set(true, forKey: "cloudRepliesEnabled")
     let on = AppState(store: store)
     #expect(on.liveVoice)
     on.quietSessions = true

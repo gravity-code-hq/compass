@@ -67,12 +67,6 @@ public final class BrainProcess {
         return [home + "/.local/bin/uv", "/opt/homebrew/bin/uv", "/usr/local/bin/uv", home + "/.cargo/bin/uv"]
     }
 
-    /// A `compass` subcommand run with the installed brain's Python.
-    public static func tool(_ arguments: [String]) throws -> BrainLaunch.Command {
-        try BrainLaunch.tool(install: readInstall(), bundlePath: Bundle.main.bundlePath, uvCandidates: uvCandidates,
-                             arguments: arguments, exists: { FileManager.default.fileExists(atPath: $0) })
-    }
-
     public init() {}
 
     public var running: Bool { process?.isRunning == true }

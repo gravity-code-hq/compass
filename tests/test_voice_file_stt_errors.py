@@ -4,13 +4,11 @@ utterance addressed to the agent", the same as a silent WAV. Now it says
 speech-to-text failed, with the status or the kind of failure (never the
 provider's response text), and exits 3; silence still exits 1.
 
-openai-compatible speech-to-text on loopback; the 503 and 200
-answers come from an httpx mock transport, "no server" from a closed port.
+Cloud responses and network failures are simulated with httpx.
 """
 
 import array
 import math
-import socket
 from unittest.mock import patch
 
 import httpx
@@ -21,10 +19,10 @@ from compass.audio import write_wav
 from compass.audio.voice import TranscriptionFailed, stt_failure_reason
 from compass.cli import main
 
-from test_voice_local import _fake_capture
+from test_voice_cloud import _fake_capture
 
 RATE = 16000
-STT = "openai-compatible:whisper-1"
+STT = "openai:gpt-4o-mini-transcribe"
 
 
 def tone(seconds, amp=8000, freq=220):
@@ -36,14 +34,13 @@ def silence(seconds):
     return b"\x00\x00" * int(RATE * seconds)
 
 
-def run(tmp_path, monkeypatch, pcm, base_url="http://127.0.0.1:8000/v1"):
+def run(tmp_path, monkeypatch, pcm):
     wav = tmp_path / "request.wav"
     write_wav(wav, pcm, RATE)
     script = tmp_path / "script.txt"
     script.write_text('press cmd+t\ndone "opened a new tab"\n')
     monkeypatch.setenv("COMPASS_FAKE_SCRIPT_FILE", str(script))
-    monkeypatch.setenv("COMPASS_OPENAI_COMPATIBLE_BASE_URL", base_url)
-    monkeypatch.setenv("OPENAI_COMPATIBLE_API_KEY", "test-key")  # keyless works too once #101 lands
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     conf = tmp_path / "c.toml"
     conf.write_text(f'data_dir = "{tmp_path.as_posix()}"\nruns_dir = "{(tmp_path / "runs").as_posix()}"\n')
     _fake_capture(monkeypatch)
@@ -76,16 +73,17 @@ def test_a_503_is_a_transcription_failure_not_silence(tmp_path, monkeypatch, cap
         code = run(tmp_path, monkeypatch, silence(0.3) + tone(1.0) + silence(0.8))
     out = capsys.readouterr().out
     assert code == 3, out
-    assert "speech-to-text failed: openai-compatible:whisper-1 could not transcribe 1 utterance (HTTP 503)" in out
+    assert "speech-to-text failed: openai:gpt-4o-mini-transcribe could not transcribe 1 utterance (HTTP 503)" in out
     assert "no utterance addressed" not in out and "task:" not in out
     assert "exploded" not in out and "sk-not" not in out, "never the provider's response text"
 
 
 def test_no_server_is_a_transcription_failure(tmp_path, monkeypatch, capsys):
-    with socket.socket() as s:  # a loopback port with nothing listening
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    code = run(tmp_path, monkeypatch, silence(0.3) + tone(1.0) + silence(0.8), f"http://127.0.0.1:{port}/v1")
+    def unavailable(request):
+        raise httpx.ConnectError("unavailable")
+
+    with mocked(unavailable):
+        code = run(tmp_path, monkeypatch, silence(0.3) + tone(1.0) + silence(0.8))
     out = capsys.readouterr().out
     assert code == 3, out
     assert "speech-to-text failed:" in out and "(no server answered)" in out
@@ -113,7 +111,7 @@ def test_a_200_transcript_runs_the_task(tmp_path, monkeypatch, capsys):
     "exc, reason",
     [
         (RuntimeError("STT HTTP 503: upstream exploded"), "HTTP 503"),
-        (RuntimeError("local STT HTTP 401: denied"), "HTTP 401"),
+        (RuntimeError("STT HTTP 401: denied"), "HTTP 401"),
         (httpx.ConnectError("refused"), "no server answered"),
         (httpx.ReadTimeout("slow"), "timed out"),
         (httpx.RemoteProtocolError("bad"), "network error"),
@@ -136,7 +134,7 @@ def test_an_http_error_never_carries_the_key_or_the_response_body():
 
     key = "sk-proj-secret-do-not-print"
     body = f'{{"error": {{"message": "Incorrect API key provided: {key}"}}}}'
-    rec = stt_mod.OpenAITranscription("whisper-1", key, "http://127.0.0.1:8000/v1", "openai-compatible")
+    rec = stt_mod.OpenAITranscription("gpt-4o-mini-transcribe", key, "https://api.openai.com/v1")
     with mocked(lambda req: httpx.Response(401, text=body)), pytest.raises(RuntimeError) as err:
         asyncio.run(rec.transcribe(tone(0.2), RATE))
     assert "401" in str(err.value) and key not in str(err.value)

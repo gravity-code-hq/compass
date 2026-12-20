@@ -11,59 +11,6 @@ import Testing
         #expect(Disclosure.firstRun(recipients: []).contains("on this Mac only"))
     }
 
-    @Test func voiceThatStaysOnTheMacIsNotListedAsSent() {
-        #expect(Disclosure.firstRun(recipients: ["OpenAI"], voiceLocal: true)
-            == "Compass sends your screen and the text of the app you are using to OpenAI, while it is running. Your voice stays on this Mac.")
-        // Live is refused while voice stays local, so its company is not a recipient.
-        #expect(Disclosure.recipients(provider: "Anthropic", liveProvider: "gemini-live:gemini-4-live", openAIKey: true, voiceLocal: true)
-            == ["Anthropic", "OpenAI"])
-        #expect(Disclosure.recipients(provider: "Anthropic", liveProvider: "gemini-live:gemini-4-live", openAIKey: true)
-            == ["Anthropic", "Google", "OpenAI"])
-        #expect(Disclosure.indicator(capture: .screen, targetApp: nil, recipients: ["OpenAI"], voiceLocal: true)
-            == "Sending your screen and app text to OpenAI; your voice stays on this Mac")
-        #expect(Disclosure.indicator(capture: .app, targetApp: "Safari", recipients: ["OpenAI"], active: false, voiceLocal: true)
-            == "Private: Safari only, shared with OpenAI when you ask; your voice stays on this Mac")
-        #expect(!Disclosure.indicator(capture: .screen, targetApp: nil, recipients: ["OpenAI"], voiceLocal: true).contains("voice and"))
-    }
-
-    @Test func localVoiceWorksWithConsentAndNamedCompanies() {
-        // OpenAI stays named with its key saved even with local voice: the safety check uses it.
-        #expect(Disclosure.recipients(provider: "Anthropic", liveProvider: nil, openAIKey: true, voiceLocal: true)
-            == ["Anthropic", "OpenAI"])
-        // The ChatGPT plan and a remote Ollama are still named (#53).
-        #expect(Disclosure.recipients(provider: "OpenAI", model: "gpt-6-luna", liveProvider: nil, openAIKey: false, voiceLocal: true)
-            == ["OpenAI"])
-        #expect(Disclosure.recipients(provider: "Local", liveProvider: "gemini-live:x", openAIKey: false,
-                                      localBaseURL: "http://gpu-box.lan:11434/v1", voiceLocal: true)
-            == ["the Ollama server at gpu-box.lan"])
-        // Consent: what was accepted with local voice covers the same set; once the
-        // brain no longer reports local voice and Live is on, its company is new and asked for.
-        var consent = Disclosure.Consent()
-        let local = Disclosure.recipients(provider: "Anthropic", liveProvider: "gemini-live:x", openAIKey: false, voiceLocal: true)
-        consent.accept(local)
-        #expect(consent.covers(local))
-        let cloud = Disclosure.recipients(provider: "Anthropic", liveProvider: "gemini-live:x", openAIKey: false)
-        #expect(!consent.covers(cloud) && consent.unaccepted(cloud) == ["Google"])
-        // The setup-level first run passes it through.
-        #expect(Disclosure.firstRun(provider: "Anthropic", model: nil, liveProvider: "gemini-live:x", liveOn: true,
-                                    openAIKey: false, voiceLocal: true)
-            == "Compass sends your screen and the text of the app you are using to Anthropic, while it is running. Your voice stays on this Mac.")
-        #expect(Disclosure.firstRun(provider: "Anthropic", model: nil, liveProvider: "gemini-live:x", liveOn: true, openAIKey: false)
-            .contains("to Anthropic and Google"))
-    }
-
-    @Test func localVoiceAndMemoryBothShow() {
-        let both = Disclosure.firstRun(recipients: ["OpenAI"], voiceLocal: true, memoryOn: true)
-        #expect(both == "Compass sends your screen and the text of the app you are using to OpenAI, while it is running. Your voice stays on this Mac. "
-            + Disclosure.memorySent)
-        #expect(!both.contains("your voice and"))
-        // The setup-level overload passes both through.
-        #expect(Disclosure.firstRun(provider: "Anthropic", model: nil, liveProvider: "gemini-live:x", liveOn: true,
-                                    openAIKey: false, voiceLocal: true, memoryOn: true)
-            == "Compass sends your screen and the text of the app you are using to Anthropic, while it is running. Your voice stays on this Mac. "
-            + Disclosure.memorySent)
-    }
-
     @Test func firstRunMentionsMemoryOnlyWhenOn() {
         let off = Disclosure.firstRun(recipients: ["OpenAI"], memoryOn: false)
         let on = Disclosure.firstRun(recipients: ["OpenAI"], memoryOn: true)
@@ -256,7 +203,7 @@ import Testing
         #expect(Disclosure.indicator(capture: .app, targetApp: "Safari", recipients: ["OpenAI", "Google"])
             == "Private: sending only Safari to OpenAI and Google")
         #expect(Disclosure.indicator(capture: .app, targetApp: nil, recipients: ["OpenAI"]).contains("pick an app"))
-        #expect(Disclosure.indicator(capture: .screen, targetApp: nil, recipients: []) == "Your screen, voice and app text stay on this Mac")
+        #expect(Disclosure.indicator(capture: .screen, targetApp: nil, recipients: []) == "Your screen and app text stay on this Mac")
         #expect(Disclosure.menuBarTitle(capture: .screen, targetApp: nil, recipients: ["OpenAI", "Google"]) == "Screen → OpenAI, Google")
         #expect(Disclosure.menuBarTitle(capture: .app, targetApp: "Safari", recipients: ["OpenAI"]) == "Safari → OpenAI")
     }
@@ -283,7 +230,7 @@ import Testing
                                   brainSpecs: specs, baseURL: baseURL)
         }
         #expect(r(["ollama:qwen2.5vl:7b", "local", "off"]).isEmpty)
-        #expect(r(["ollama:qwen2.5vl:7b", "heuristic", "whisper-local", "parakeet:v3"]).isEmpty)
+        #expect(r(["ollama:qwen2.5vl:7b", "heuristic", "off"]).isEmpty)
         #expect(r(["ollama:qwen2.5vl:7b", "openai:gpt-6-luna", "openai:gpt-4o-mini-transcribe"]) == ["OpenAI"])
         #expect(r(["anthropic:claude-sonnet-5", "openai:gpt-6-luna"]) == ["Anthropic", "OpenAI"])
         #expect(r(["structured:openrouter:google/gemini-2.5-flash"]) == ["OpenRouter (Google model)"])

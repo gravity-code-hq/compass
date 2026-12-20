@@ -2,21 +2,12 @@ import Foundation
 
 /// The first-run flow as a pure state machine, so its gates are tested.
 ///
-/// Three steps on screen (Agent, Permissions, Voice), then an optional
-/// practice run. The Agent tab has two pages: pick the agent, then what is
-/// sent and to whom, because who receives data depends on the agent.
-///
-/// Two pages are gates that Skip never passes:
-/// - `share`: the disclosure (what is sent, and to whom). Nothing moves past
-///   it until the consent covers every company that would receive data.
-/// - `permissions`: Accessibility, Screen Recording, Microphone. Continue works
-///   without a grant, because macOS cannot be forced and each one can be
-///   turned on later. When all three are already allowed it is passed over
-///   (counted as shown): finished setup is never asked again.
-/// The only thing that may send a frame (the dry run on your own screen on
-/// the practice page) comes after both, and needs the consent at that moment.
+/// Agent, Permissions, Voice, then an optional practice run. Permissions
+/// also asks for consent to send data to the selected providers. The page
+/// is passed over only when both consent and all macOS grants are in place.
+/// Missing grants can be enabled later in Settings.
 public enum OnboardingStep: Int, CaseIterable, Sendable, Comparable {
-    case agent, share, permissions, voice, practice
+    case agent, permissions, voice, practice
 
     public static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
 
@@ -24,7 +15,6 @@ public enum OnboardingStep: Int, CaseIterable, Sendable, Comparable {
     public var name: String {
         switch self {
         case .agent: return "Agent"
-        case .share: return "What is sent"
         case .permissions: return "Permissions"
         case .voice: return "Voice"
         case .practice: return "Practice"
@@ -34,7 +24,7 @@ public enum OnboardingStep: Int, CaseIterable, Sendable, Comparable {
     /// The tab this page belongs to; the practice page has none.
     public var tab: OnboardingTab? {
         switch self {
-        case .agent, .share: return .agent
+        case .agent: return .agent
         case .permissions: return .permissions
         case .voice: return .voice
         case .practice: return nil
@@ -45,7 +35,6 @@ public enum OnboardingStep: Int, CaseIterable, Sendable, Comparable {
     public var key: String {
         switch self {
         case .agent: return "agent"
-        case .share: return "share"
         case .permissions: return "permissions"
         case .voice: return "voice"
         case .practice: return "practice"
@@ -58,7 +47,7 @@ public enum OnboardingStep: Int, CaseIterable, Sendable, Comparable {
     }
 
     /// Skip never moves past a gate.
-    public var isGate: Bool { self == .share || self == .permissions }
+    public var isGate: Bool { self == .permissions }
 }
 
 /// The three steps shown at the top of every page.
@@ -110,16 +99,14 @@ public struct OnboardingFlow: Equatable, Sendable {
 
     public var canGoBack: Bool { step != .agent && !finished }
 
-    /// Skip is offered on the agent page (it lands on the disclosure) and on
-    /// Voice (it lands on the practice page). Never on a gate, and not on the
-    /// practice page, whose Done already finishes.
+    /// Only Agent and Voice have optional choices.
     public var canSkip: Bool { (step == .agent || step == .voice) && !finished }
 
     /// May the user leave this page forward?
     public func canContinue(_ f: Facts) -> Bool {
         guard !finished else { return false }
         switch step {
-        case .share: return f.consentCovered
+        case .permissions: return f.consentCovered
         case .practice: return canFinish(f)
         default: return true
         }
@@ -141,22 +128,17 @@ public struct OnboardingFlow: Equatable, Sendable {
     /// The model the first look's brain runs: scripted, no key, no network.
     public static let firstLookProvider = "Demo"
 
-    /// May anything be sent (a frame, audio, a request to the model)? Only
-    /// after the share page was shown and with the consent covering everyone.
+    /// Only practice can send a frame, with current consent.
     public func maySend(_ f: Facts) -> Bool {
-        f.consentCovered && seen.contains(.share) && step > .share
+        step == .practice && canFinish(f)
     }
 
-    /// Done needs the consent and the permissions page shown (or passed over
-    /// because everything was already allowed).
     public func canFinish(_ f: Facts) -> Bool {
-        f.consentCovered && seen.contains(.share) && seen.contains(.permissions)
+        f.consentCovered && seen.contains(.permissions)
     }
 
-    /// Can a page be entered from here with these facts? Everything after the
-    /// share page needs the consent.
     public func canEnter(_ s: OnboardingStep, _ f: Facts) -> Bool {
-        s <= .share || (f.consentCovered && seen.contains(.share))
+        s <= .permissions || canFinish(f)
     }
 
     private mutating func go(_ s: OnboardingStep) {
@@ -165,8 +147,6 @@ public struct OnboardingFlow: Equatable, Sendable {
     }
 
     /// Continue. On the last page it finishes. Returns false when refused.
-    /// Leaving the disclosure with every permission already allowed goes
-    /// straight to Voice: the permissions page has nothing left to do.
     @discardableResult
     public mutating func next(_ f: Facts) -> Bool {
         guard canContinue(f) else { return false }
@@ -175,7 +155,7 @@ public struct OnboardingFlow: Equatable, Sendable {
             return true
         }
         guard canEnter(n, f) else { return false }
-        if n == .permissions && f.permissionsGranted {
+        if n == .permissions && f.permissionsGranted && f.consentCovered {
             seen.insert(.permissions)
             n = .voice
         }
@@ -190,17 +170,15 @@ public struct OnboardingFlow: Equatable, Sendable {
         return true
     }
 
-    /// Where Skip goes: the next gate, else the practice page. Never past a gate.
+    /// Skip keeps the current defaults and follows the same gates as Continue.
     public func skipTarget(_ f: Facts) -> OnboardingStep? {
-        guard canSkip else { return nil }
-        return OnboardingStep.allCases.first { $0 > step && $0.isGate } ?? .practice
+        var flow = self
+        return flow.skip(f) ? flow.step : nil
     }
 
     @discardableResult
     public mutating func skip(_ f: Facts) -> Bool {
-        guard let target = skipTarget(f), canEnter(target, f) else { return false }
-        go(target)
-        return true
+        canSkip && next(f)
     }
 
     /// A flow that reached `step` through every page before it, with the
@@ -213,12 +191,13 @@ public struct OnboardingFlow: Equatable, Sendable {
 
     /// Where a first run left off (`saved` is `OnboardingStep.key`), reached
     /// through the same moves and gates as by hand: without the consent it
-    /// stops at the disclosure, and allowed permissions are passed over. A
+    /// stops at Permissions even if all macOS grants are in place. A
     /// relaunch after macOS asked to quit and reopen (Screen Recording) lands
     /// back on the page the user was on, with nothing finished asked again.
     public static func resume(saved: String?, _ f: Facts) -> OnboardingFlow {
         var flow = OnboardingFlow()
-        guard let target = saved.flatMap(OnboardingStep.init(key:)) else { return flow }
+        // Older versions saved the disclosure as a separate page.
+        let target = saved == "share" ? .permissions : saved.flatMap(OnboardingStep.init(key:)) ?? .agent
         while flow.step < target, flow.next(f) {}
         return flow
     }

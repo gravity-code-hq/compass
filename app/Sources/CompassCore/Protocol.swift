@@ -151,67 +151,6 @@ public enum LiveProviders {
     }
 }
 
-/// A speech model the brain can run on this Mac (src/compass/audio/local_speech.py).
-public struct LocalSpeechModel: Equatable, Sendable, Identifiable {
-    public let id: String  // the brain's --stt spec
-    public let name: String
-    public let size: String
-    public let note: String
-
-    public static let all: [LocalSpeechModel] = [
-        .init(id: "parakeet:v3", name: "Parakeet v3", size: "670 MB",
-              note: "Recommended. Accurate and quick, 25 European languages."),
-        .init(id: "canary:180m-flash", name: "Canary 180M Flash", size: "580 MB",
-              note: "Fastest, but misses more words. English, French, German or Spanish. Uses your Mac's language by default."),
-        .init(id: "whisper:small", name: "Whisper Small", size: "250 MB",
-              note: "Smallest, 99 languages. About 2 s a sentence on an Intel Mac; weak on single words."),
-        .init(id: "whisper:turbo", name: "Whisper Turbo", size: "1.1 GB",
-              note: "Accurate, 99 languages. Slow without a recent Mac: about 10 s a sentence on Intel. Uses up to 4 GB of memory."),
-    ]
-
-    /// The saved choice, or nil (cloud) when it names no model here.
-    public static func named(_ id: String?) -> LocalSpeechModel? { all.first { $0.id == id } }
-
-    /// `speech-model status` lines: "<spec> ready" or "<spec> missing".
-    public static func status(line: String) -> (id: String, state: SpeechModelState)? {
-        let parts = line.split(separator: " ").map(String.init)
-        guard parts.count == 2, named(parts[0]) != nil, let s = SpeechModelState(line: parts[1]) else { return nil }
-        return (parts[0], s)
-    }
-}
-
-/// One line of `compass speech-model install` output.
-public enum SpeechModelState: Equatable, Sendable {
-    case checking, unavailable, missing, ready
-    case downloading(Double)
-    case failed(String)
-
-    public init?(line: String) {
-        let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
-        switch parts.first {
-        case "unavailable": self = .unavailable
-        case "missing": self = .missing
-        case "ready": self = .ready
-        case "progress":
-            guard parts.count == 2, let p = Double(parts[1]) else { return nil }
-            self = .downloading(min(1, max(0, p)))
-        case "error": self = .failed(parts.count == 2 ? parts[1] : "The speech model could not be installed.")
-        default: return nil
-        }
-    }
-
-    /// Why `compass speech-model remove` failed, or nil when it removed the
-    /// model (exit status 0). The tool prints `error <reason>` and exits 1
-    /// when files stay behind; without such a line the reason is a general one.
-    public static func removalError(succeeded: Bool, output: [String]) -> String? {
-        if succeeded { return nil }
-        for line in output.reversed() where line.hasPrefix("error ") {
-            if case .failed(let why)? = SpeechModelState(line: line), !why.isEmpty { return why }
-        }
-        return "The speech model could not be removed."
-    }
-}
-
 public struct LiveStart: Codable, Equatable, Sendable {
     public var provider: String?
     /// Play the live model's voice. Spoken replies are opt-in: the brain sends
@@ -375,13 +314,9 @@ public struct InputTextAppend: Codable, Equatable, Sendable {
     public var text: String
     public var replay: Bool?
     public var routine_only: Bool? = nil
-    /// The app's on-device transcript of a push to talk the brain could not
-    /// transcribe: handled as speech (docs/PROTOCOL.md).
-    public var spoken: Bool? = nil
-    public init(text: String, replay: Bool? = nil, spoken: Bool? = nil) {
+    public init(text: String, replay: Bool? = nil) {
         self.text = text
         self.replay = replay
-        self.spoken = spoken
     }
 }
 
@@ -485,8 +420,6 @@ public struct SessionCreated: Codable, Equatable, Sendable {
     public var decider: String?
     /// The brain's speech-to-text spec. Absent from older brains.
     public var stt: String? = nil
-    /// The brain's speech-to-text runs on this Mac (whisper-local). Absent from older brains.
-    public var voice_local: Bool?
     /// The brain's half of the owner proof (BrainLaunch.ownerProof), only
     /// to the app that started it. Absent from any other brain.
     public var owner_proof: String? = nil
@@ -691,14 +624,10 @@ public struct ClockReport: Codable, Equatable, Sendable {
 public struct ErrorEvent: Codable, Equatable, Sendable {
     public var code: String
     public var message: String
-    /// Push to talk only: the brain could not transcribe the recording, so the
-    /// app may transcribe its own copy on device (docs/PROTOCOL.md).
-    public var speech_fallback: Bool?
 
-    public init(code: String, message: String, speech_fallback: Bool? = nil) {
+    public init(code: String, message: String) {
         self.code = code
         self.message = message
-        self.speech_fallback = speech_fallback
     }
 }
 
