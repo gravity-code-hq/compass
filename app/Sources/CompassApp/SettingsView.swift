@@ -279,6 +279,7 @@ struct SettingsView: View {
                 Toggle("Let the model see Compass", isOn: $state.letModelSeeCompass)
                 Text("Off: the pills and popover are hidden from screen capture.").font(T.callout).foregroundStyle(P.ink2)
             }
+            RecordingsSection(state: state)
             memorySection
             instructionsSection
             appNotesSection
@@ -471,7 +472,7 @@ struct SettingsView: View {
             Toggle(isOn: $state.companion.memoryEnabled) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Remember my recent tasks and preferences")
-                    Text("Kept only on this Mac in ~/.compass/memory.json (readable by you alone). A short summary goes to the model you picked with each request, so it plans with your context. Nothing else leaves the Mac.")
+                    Text("Kept only on this Mac in ~/.compass/memory.json (readable by you alone). A short summary goes to the model you picked with each request, so it plans with your context. Nothing else leaves the Mac. A task that is still running is kept in the same folder, so Compass can offer it again if it quits in the middle of it.")
                         .font(T.callout).foregroundStyle(P.ink2)
                 }
             }

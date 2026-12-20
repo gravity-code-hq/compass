@@ -105,6 +105,8 @@ public struct SessionEvents {
     public var axQuery: (AXQuery, Int, Double) -> Void = { _, _, _ in }  // (query, elements, ms)
     /// A point or ink line was shown on the overlay.
     public var guide: (GuideMark) -> Void = { _ in }
+    /// The user stopped everything (Stop, or Esc twice).
+    public var stopped: () -> Void = {}
     public init() {}
 }
 
@@ -204,6 +206,11 @@ public final class ClientSession {
 
     /// Speaks `say` lines; nil = silent. Replaceable (tests use a fake).
     public var speaker: SpeechEngine?
+
+    /// Settings > Privacy > Record tasks; nil = nothing is recorded
+    /// (compass-client, the self-test). It hears of tasks starting and ending,
+    /// of Stop, and gets each frame right after it went to the brain.
+    public var recorder: TaskRecording?
 
     /// For a drawing at a point: the window under it (the drawing follows it)
     /// and the password fields of the app to check (frames only). Tests
@@ -330,10 +337,15 @@ public final class ClientSession {
     public func close() {
         stopped = true
         takeoverWatch.end()
+        displayWait.cancel()
         connection.onEvent = nil
         connection.onOpen = nil
         connection.onClose = nil
         halt(nack: nil)
+        // The recording ends with the session, and a closed session never
+        // touches the recorder again (the next session uses the same one).
+        recorder?.sessionEnded()
+        recorder = nil
         appObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         appObservers.removeAll()
         capturing = true  // no more retries
@@ -499,9 +511,77 @@ public final class ClientSession {
         var o = config.capture
         if o.targetApp == nil { o.targetApp = config.targetApp }
         o.mode = config.captureMode
-        // Screen mode: the display the user is working on (the pointer's).
-        if o.mode == .screen, let d = Displays.containing(Displays.pointer) { o.displayID = d.id }
+        // Screen mode: the display the user is working on (the pointer's),
+        // or the one a later request moved capture to.
+        if o.mode == .screen, let d = captureDisplay ?? Displays.containing(Displays.pointer)?.id { o.displayID = d }
         return o
+    }
+
+    // MARK: - The pointer's display (whole-display capture)
+
+    /// The display a request moved capture to (nil: where the pointer was at start).
+    var captureDisplay: UInt32?
+    /// Requests waiting for the first frame of that display.
+    var displayWait = DisplayWait()
+    /// Tasks the brain reports as active: capture never moves under one.
+    var activeTasks = Set<String>()
+    /// Tests replace these three; the app asks macOS and restarts capture.
+    var pointerLocation: () -> CGPoint = { Displays.pointer }
+    var connectedDisplays: () -> [DisplayGeometry] = { Displays.all() }
+    lazy var moveCapture: (UInt32) -> Void = { [weak self] display in
+        guard let self else { return }
+        self.captureDisplay = display
+        self.capturer?.stop()
+        self.startCapture()  // the usual start: same filter and mask, frame numbers continue
+    }
+    /// Runs the wait's timeout; replaced in tests so no real time passes.
+    var later: (Double, @escaping () -> Void) -> Void = { delay, work in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    /// The display capture is running on; nil when nothing is captured.
+    var capturedDisplay: UInt32? {
+        guard capturing, let c = capturer, !c.stopped else { return nil }
+        return c.options.displayID
+    }
+
+    /// Something of a task is under way: the brain says a task is active or
+    /// is planning, or a command is queued, running or holding input.
+    var taskRunning: Bool { !activeTasks.isEmpty || planning || busy || inputUnfinished }
+
+    /// Send a typed or spoken request once the brain can see the display the
+    /// user points at. Capture moves there first when it shows another one
+    /// (`PointerDisplay.toSwitch`), and the request waits for that display's
+    /// first frame, `DisplayWait.limit` seconds at most. Anything else goes
+    /// at once, except behind a request that is already waiting.
+    func whenPointerDisplayShown(_ request: @escaping () -> Void) {
+        if displayWait.waiting {
+            displayWait.hold(request)
+            return
+        }
+        let p = pointerLocation()
+        let from = capturedDisplay
+        guard let dest = PointerDisplay.toSwitch(pointer: (Double(p.x), Double(p.y)), displays: connectedDisplays(), capturing: from,
+                                                 mode: config.captureMode, targetApp: config.targetApp, taskRunning: taskRunning)
+        else {
+            request()
+            return
+        }
+        let token = displayWait.begin(dest)
+        displayWait.hold(request)
+        events.log("capture display \(from.map(String.init) ?? "?") -> \(dest): the pointer is there")
+        moveCapture(dest)
+        later(DisplayWait.limit) { [weak self] in
+            guard let self else { return }
+            let late = self.displayWait.expire(token)
+            if !late.isEmpty { self.events.log("no frame of display \(dest) in \(DisplayWait.limit) s; sending the request anyway") }
+            late.forEach { $0() }
+        }
+    }
+
+    /// A frame of `display` went to the brain: a request that waited for it goes now.
+    func frameSent(of display: UInt32) {
+        displayWait.frame(of: display).forEach { $0() }
     }
 
     // MARK: - Outgoing
@@ -518,10 +598,15 @@ public final class ClientSession {
 
     /// `replay: true` (History's replay) asks the brain to start it as a
     /// model task: the title may be model text, so it is never remembered.
-    public func sendText(_ text: String, replay: Bool = false) {
+    /// `resumed`: the notes of a task that was cut off when the app or the
+    /// brain quit, asked again by the user (never with `replay`).
+    public func sendText(_ text: String, replay: Bool = false, resumed: [String]? = nil) {
         resumeInput()
         // A replay is not the user asking now: what is selected is not its subject.
-        send(EventType.inputTextAppend, InputTextAppend(text: text, replay: replay ? true : nil, selection: replay ? nil : requestSelection()))
+        // The selection is read now, as the user asks, not after a wait for the display.
+        let request = InputTextAppend(text: text, replay: replay ? true : nil, selection: replay ? nil : requestSelection(),
+                                      resumed: resumed)
+        whenPointerDisplayShown { [weak self] in self?.send(EventType.inputTextAppend, request) }
     }
 
     /// Tests replace this; the app reads the selection through Accessibility.
@@ -545,9 +630,9 @@ public final class ClientSession {
     /// "click" (an instant command) lands where the user points. Typed text
     /// carries none: the pointer is then on the popover, not on the app.
     public func endAudio() {
-        let p = Displays.pointer
-        send(EventType.inputAudioEnd, InputAudioEnd(pointer: .init(x: Double(p.x).rounded(), y: Double(p.y).rounded()),
-                                                    selection: requestSelection()))
+        let p = pointerLocation()
+        let end = InputAudioEnd(pointer: .init(x: Double(p.x).rounded(), y: Double(p.y).rounded()), selection: requestSelection())
+        whenPointerDisplayShown { [weak self] in self?.send(EventType.inputAudioEnd, end) }
     }
 
     public func taskAction(_ type: String, id: String) { send(type, ["task_id": id]) }
@@ -658,12 +743,16 @@ public final class ClientSession {
 
     func sendFrame(_ f: CapturedFrame) {
         guard connection.isOpen, mayTalk else { return }
+        // Capture is moving to the display the user points at: a late frame
+        // of the old one would put the wrong screen in front of the request.
+        if let awaited = displayWait.display, f.display.id != awaited { return }
         lastCaptureFailure = nil
         lastFrameSeq = max(lastFrameSeq, f.seq)
         // A frame goes out: whatever held frames before (even a capture that
         // was restarted while holding) is over.
         if framesHeld != nil { heldFrames(nil, since: 0) }
         connection.send(media: MediaFrame(kind: .jpeg, ts: f.ts, seq: f.seq, payload: f.jpeg))
+        recorder?.frame(f)  // only here: a frame that was held or not sent is never recorded
         send(EventType.mediaFrameMeta, f.meta)
         history.record(seq: f.seq, ts: f.ts, changedRect: f.changedRect)
         frames[f.seq] = f.mapping
@@ -671,6 +760,7 @@ public final class ClientSession {
         latest = f.mapping
         events.frame(f)
         refreshElements(seq: f.seq, mapping: f.mapping)
+        frameSent(of: f.display.id)
     }
 
     // MARK: element tables (ax.elements)
@@ -914,6 +1004,8 @@ public final class ClientSession {
             if let t = try? env.payload(TaskUpdated.self) {
                 if t.state == "done", overlay?.model.state != .error { overlay?.model.set(state: .done) }
                 if t.state == "done" { takeoverWatch.end() }
+                recorder?.task("\(sessionID ?? "")/\(t.task_id)", state: t.state)
+                if t.state == "active" { activeTasks.insert(t.task_id) } else { activeTasks.remove(t.task_id) }
                 events.task(t)
             }
         case EventType.axQuery:
@@ -1352,6 +1444,9 @@ public final class ClientSession {
             voice.flush()
             escapePressed()
             takeoverWatch.end()  // Esc twice or Stop ends everything, this too
+            recorder?.stopped()  // and the task's recording
+            displayWait.cancel()  // and a request still waiting for its display
+            events.stopped()
         }
         inFlight = nil
         busy = false

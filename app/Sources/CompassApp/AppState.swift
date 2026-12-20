@@ -41,9 +41,12 @@ struct TaskRecord: Identifiable, Codable, Equatable {
 struct PendingText: Equatable, ExpressibleByStringLiteral {
     var text: String
     var replay = false
-    init(text: String, replay: Bool = false) {
+    /// Set by Resume: the notes of the cut-off task this asks for again.
+    var resumed: [String]?
+    init(text: String, replay: Bool = false, resumed: [String]? = nil) {
         self.text = text
         self.replay = replay
+        self.resumed = resumed
     }
     init(stringLiteral value: String) { self.init(text: value) }
 }
@@ -144,7 +147,10 @@ final class AppState: ObservableObject {
     static var store = UserDefaults.standard
     /// Where task memory lives; `--self-test` points it at its own folder.
     static var memoryDirectory = MemoryStore.defaultDirectory
-    static let shared = AppState(memory: MemoryStore(directory: memoryDirectory))
+    /// The task to offer again lives next to the memory. `--shot` and
+    /// `--self-test` (history off) keep it in memory only, off the user's folder.
+    static let shared = AppState(memory: MemoryStore(directory: memoryDirectory),
+                                 resume: ResumeStore(directory: HistoryStore.enabled ? memoryDirectory : nil))
 
     @Published var mode: InputMode {
         didSet {
@@ -248,6 +254,15 @@ final class AppState: ObservableObject {
     @Published var instructions: String { didSet { defaults.set(instructions, forKey: "instructions") } }
     /// The Notes window stays above other apps' windows (its "Keep on top" toggle).
     @Published var notesOnTop: Bool { didSet { defaults.set(notesOnTop, forKey: "notesOnTop") } }
+    /// Settings > Privacy > Record tasks (off by default): each task is saved
+    /// as a video on this Mac, never uploaded. Off ends and finalizes the
+    /// recording in progress (AppState+Recordings.swift).
+    @Published var recordTasks: Bool {
+        didSet { defaults.set(recordTasks, forKey: "recordTasks"); recordings.setEnabled(recordTasks) }
+    }
+    /// Writes the recordings; every session of this app shares it. Replaced
+    /// in tests, which record into a temporary folder.
+    var recordings = TaskRecorder(directory: AppState.recordingsDirectory) { didSet { wireRecordings() } }
     /// The app's own environment, the base of the brain's; replaced in tests.
     var brainBaseEnvironment = ProcessInfo.processInfo.environment
     /// Settings > Startup: check GitHub for a signed newer release once a day.
@@ -330,7 +345,10 @@ final class AppState: ObservableObject {
             if companion.talk != oldValue.talk || companion.stop != oldValue.stop || companion.open != oldValue.open {
                 shortcutsChanged?()
             }
-            if companion.memoryEnabled != oldValue.memoryEnabled { sendMemory() }
+            if companion.memoryEnabled != oldValue.memoryEnabled {
+                sendMemory()
+                if !companion.memoryEnabled { forgetResume() }  // Memory off keeps no task to resume
+            }
         }
     }
     /// Set by the app delegate: re-register the global shortcuts.
@@ -356,6 +374,13 @@ final class AppState: ObservableObject {
     private(set) var reconnectAttempt = 0
     private var reconnectWork: DispatchWorkItem?
     let memory: MemoryStore
+    /// The user's running task, kept on disk while Memory is on, and the one
+    /// that was cut off by a quit or a crash (AppState+Resume.swift).
+    let resume: ResumeStore
+    /// The cut-off task the popover offers to resume; nil when there is none.
+    @Published var resumeOffer: ResumeRecord?
+    /// The run ("<brain session>/<task id>") `resume` tracks as running now.
+    var resumeRun: String?
     let loginItem: LaunchAtLogin
     let microphones: AudioInputListing
     var pasteboard: PasteboardWriting = SystemPasteboard()
@@ -462,11 +487,15 @@ final class AppState: ObservableObject {
     var brainSession: String?
 
     /// `store`: where settings persist (default: `AppState.store`, read once here).
+    /// `resume`: in memory only unless given a folder, so a test never reads
+    /// or writes the user's own `~/.compass/resume.json`.
     init(store: UserDefaults = AppState.store, memory: MemoryStore = MemoryStore(),
+         resume: ResumeStore = ResumeStore(directory: nil),
          loginItem: LaunchAtLogin = LaunchAtLogin(), microphones: AudioInputListing = CoreAudioInputs(),
          mic: any MicrophoneStreaming = MicStreamer()) {
         self.defaults = store
         self.memory = memory
+        self.resume = resume
         self.loginItem = loginItem
         self.microphones = microphones
         self.mic = mic
@@ -529,6 +558,7 @@ final class AppState: ObservableObject {
         autoStartBrain = d.object(forKey: "autoStartBrain") as? Bool ?? true
         instructions = d.string(forKey: "instructions") ?? ""
         notesOnTop = d.object(forKey: "notesOnTop") as? Bool ?? true
+        recordTasks = d.bool(forKey: "recordTasks")  // off unless turned on
         updateDaily = d.bool(forKey: "updateDailyCheck")  // off unless turned on
         voiceLanguage = d.string(forKey: "voiceLanguage") ?? ""
         // Answers are written on screen; speaking them is opt-in (off until turned on).
@@ -561,6 +591,8 @@ final class AppState: ObservableObject {
         Theme.Buddy.speed = cursorSpeed  // didSet does not run in init
         overlay.drawing.setVisibleToModel(drawingsVisible)
         if !drawingOn { overlay.drawing.store.setPaused(true) }
+        wireRecordings()  // didSet does not run in init
+        offerCutOffTask()  // nothing runs at launch: a task still on record was cut off
     }
 
     /// macOS's own shortcut table and enabled keyboards (read-only preferences).
@@ -893,6 +925,7 @@ final class AppState: ObservableObject {
 
     func failPending(_ why: String) {
         pendingText.removeAll()
+        offerCutOffTask()  // the session is gone: its task was cut off, and a Resume that was waiting is offered again
         if firstLook {
             firstLookState = .failed(why)
             endFirstLook()
@@ -947,6 +980,7 @@ final class AppState: ObservableObject {
         }
         let s = ClientSession(config: cfg, overlay: overlay)
         wire(s)
+        attachRecorder(to: s, config: cfg)
         status = .connecting
         session = s
         s.start()
@@ -979,9 +1013,10 @@ final class AppState: ObservableObject {
             }
             self.rememberedTaskIDs.removeAll()
             if !self.firstLook { self.sendMemory() }  // before any queued request, so its plan gets it
+            self.offerCutOffTask()  // a new session has no task yet: one still on record was cut off
             let queued = self.pendingText
             self.pendingText.removeAll()
-            queued.forEach { self.session?.sendText($0.text, replay: $0.replay) }
+            queued.forEach { self.send($0, to: s) }
             if self.reconnectAttempt > 0 {  // back after a drop: say so
                 self.reconnectAttempt = 0
                 self.notify(.reconnected, state: .done)
@@ -1014,6 +1049,7 @@ final class AppState: ObservableObject {
         // mic is open; the stall stop (`checkMicrophoneAudio`) closes it too.
         s.microphoneOpen = { [weak self] in self.map { $0.listening || $0.live } ?? false }
         s.events.task = { [weak self] t in self?.taskUpdated(t) }
+        s.events.stopped = { [weak self] in self?.endTrackedTask() }  // Esc twice or Stop: not to be offered again
         s.events.commandDone = { [weak self] c, out in
             if c.line.hasPrefix("type ") { self?.insertFinished(ok: out.ok, dryRun: c.mode == InputMode.dryRun.rawValue) }
             self?.commandDone(c, out)
@@ -1032,22 +1068,27 @@ final class AppState: ObservableObject {
     /// `replay`: History's "Replay in Dry-run". The title may have been written
     /// by the model or the Live model, so the brain starts it as a model task
     /// (origin "model") and it never becomes a remembered task or preference.
-    func ask(_ text: String, replay: Bool = false) {
+    /// `resumed`: Resume's notes of the cut-off task (never with `replay`).
+    /// False when nothing was sent or queued (empty, or a permission is missing).
+    @discardableResult
+    func ask(_ text: String, replay: Bool = false, resumed: [String]? = nil) -> Bool {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return }
+        guard !t.isEmpty else { return false }
         // Name a missing permission now, instead of sending a request no frame can follow.
         if let problem = checkReadiness(for: .typed) {
             notify(CompanionNotice(short: problem.short, full: problem.full), state: .error)
-            return  // the draft stays, so the request can be sent again once it is fixed
+            return false  // the draft stays, so the request can be sent again once it is fixed
         }
+        let request = PendingText(text: t, replay: replay, resumed: resumed)
         if let session, status == .connected, disclosureAccepted {
-            session.sendText(t, replay: replay)  // also resumes input after a stop
+            send(request, to: session)  // also resumes input after a stop
         } else {
             // Sent once the session is up (the brain may take a few seconds to start).
-            pendingText.append(PendingText(text: t, replay: replay))
+            pendingText.append(request)
             if status != .connecting { connect() }
         }
-        draft = ""
+        if resumed == nil { draft = "" }  // Resume is a button: what is being typed stays
+        return true
     }
 
     // MARK: - First-run dry run
@@ -1177,6 +1218,7 @@ final class AppState: ObservableObject {
 
     func stop() {
         pendingText.removeAll()  // a request still waiting for the brain is dropped too
+        endTrackedTask()  // stopped on purpose: never offered again
         session?.userStop()
         cancelFirstLook("Stopped before it finished.")
     }
@@ -1511,6 +1553,7 @@ final class AppState: ObservableObject {
 
     func clearMemory() {
         try? memory.clear()
+        forgetResume()
         sendMemory()
         objectWillChange.send()
     }
@@ -1526,6 +1569,7 @@ final class AppState: ObservableObject {
            rememberedTaskIDs.insert(t.task_id).inserted {
             remember(task: t.title)
         }
+        trackForResume(t)
         HistoryStore.save(tasks, session: brainSession)
         demoProgress(t)
     }

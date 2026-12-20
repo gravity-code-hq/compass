@@ -316,10 +316,15 @@ public struct InputTextAppend: Codable, Equatable, Sendable {
     public var routine_only: Bool? = nil
     /// The text selected in the user's app when they asked (SelectedText).
     public var selection: String? = nil
-    public init(text: String, replay: Bool? = nil, selection: String? = nil) {
+    /// Present (even empty): the user asks again for a task that was cut off
+    /// when the app or the brain quit; the items are its notes, oldest first
+    /// (`ResumeRecord.resumed`). Never together with `replay`.
+    public var resumed: [String]? = nil
+    public init(text: String, replay: Bool? = nil, selection: String? = nil, resumed: [String]? = nil) {
         self.text = text
         self.replay = replay
         self.selection = selection
+        self.resumed = replay == true ? nil : resumed
     }
 }
 

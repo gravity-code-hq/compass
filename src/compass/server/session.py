@@ -1742,7 +1742,7 @@ class Session:
         return self.owner or getattr(self.cfg, "drive_allowed", False) is True
 
     async def live_start(self, provider=None, speak=False):
-        from ..live import LiveAgent, ProviderGrounder, Resolver, fallbacks, make_backend
+        from ..live import LiveAgent, ProviderGrounder, Resolver, fallbacks, make_backend, planner_spec
 
         if self.live is not None or self.guard_tripped():
             return
@@ -1755,7 +1755,13 @@ class Session:
         # other client picks only what the brain's config allows (#957/#958).
         if provider and not self.owner:
             try:
-                spec = egress.check("live provider", provider, cfg)
+                if (inner := planner_spec(provider)) is not None:
+                    # Live on a planner model (live/planner.py) sends what a
+                    # request to that planner sends: the planner's rule decides.
+                    egress.check("provider", inner, cfg)
+                    spec = provider.strip()
+                else:
+                    spec = egress.check("live provider", provider, cfg)
             except ValueError as exc:
                 log(f"refused live.start: {exc}")
                 await self.emit("live.state", on=False, provider=redact(provider[:256]), error=str(exc))

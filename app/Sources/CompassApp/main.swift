@@ -73,6 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         try? FileManager.default.createDirectory(at: UpdateController.profile, withIntermediateDirectories: true)
         SecureFieldMask.manualStateFile = UpdateController.profile.appendingPathComponent("manual-accessibility.json")
         SecureFieldMask.restoreAfterCrash()
+        state.recordings.tidy()  // a recording a killed run never finalized does not play; old ones go
         let u = UpdateController(state: state)
         u.changed = { [weak self] in self?.refreshUpdateItem() }
         state.openUpdate = { [weak self, weak u] in
@@ -337,6 +338,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         state.cancelChatGPTSignIn?()  // a `codex login` still waiting stops with the app
         state.brain.stop()  // only stops a brain this app started
         SecureFieldMask.restoreManualAccessibility()  // Electron apps and browsers go back as they were
+        // Last, since it may wait: the session's close above ended the task's
+        // recording, and its file is finalized before the process goes.
+        state.recordings.shutdown()
     }
 
     /// "Screen → OpenAI" next to the icon while frames stream, with the full

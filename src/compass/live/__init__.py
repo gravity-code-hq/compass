@@ -24,6 +24,7 @@ __all__ = [
     "Resolver",
     "match_ax",
     "make_backend",
+    "planner_spec",
     "fallbacks",
     "DEFAULT_LIVE",
 ]
@@ -40,12 +41,31 @@ LIVE_VENDORS = {
     "qwen-omni": "qwen",
     "dashscope": "qwen",
     "fake": "fake",
+    # Any planner model, through live/planner.py: `planner:anthropic:claude-haiku-5-5`.
+    "planner": "planner",
 }
+
+
+def planner_spec(spec: str | None) -> str | None:
+    """The planner spec a Live spec stands for, or None for a realtime model:
+    `planner:<spec>`, or a planner vendor that has no realtime API of its own
+    here (`anthropic:...`, `openrouter:...`, `ollama:...`). `openai:` and
+    `gemini:` keep meaning those companies' realtime models."""
+    from ..providers import VENDORS
+
+    vendor, model = split_spec(spec or DEFAULT_LIVE)
+    if vendor == "planner":
+        return model
+    if vendor not in LIVE_VENDORS and vendor in VENDORS and vendor != "fake":
+        return spec
+    return None
 
 
 def make_backend(spec: str | None, config, **kw) -> LiveBackend:
     vendor, model = split_spec(spec or DEFAULT_LIVE)
     mod = LIVE_VENDORS.get(vendor)
+    if (planner := planner_spec(spec)) is not None:
+        mod, model = "planner", planner
     if mod is None:
         raise ValueError(f"unknown live provider {vendor!r}; known: {', '.join(sorted(LIVE_VENDORS))}")
     module = importlib.import_module(f"{__name__}.{mod}")

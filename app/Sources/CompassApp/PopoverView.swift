@@ -58,6 +58,7 @@ struct PopoverView: View {
             if state.status == .connected { sending }
             if let note = state.brainNote, state.status != .connected { brainProblem(note) }
             if let offer = state.modelOffer { modelOffer(offer) }
+            if let cut = state.resumeOffer { resumeNotice(cut) }
             if let t = state.current { now(t) }
             if let a = state.answer {
                 if state.answerIsProblem, let fix = Self.permissionFix(a) {
@@ -257,6 +258,20 @@ struct PopoverView: View {
             Spacer(minLength: 0)
             Button("Download…") { state.openUpdate() }.buttonStyle(LinkButton())
             Button("Later") { state.updateNote = nil }.buttonStyle(LinkButton())
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    /// A task was cut off when the app or the brain quit: ask for it again
+    /// (with the notes it had), or drop it. It never resumes by itself.
+    func resumeNotice(_ cut: ResumeRecord) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Image(systemName: "arrow.clockwise.circle").font(.system(size: 10)).foregroundStyle(P.hold)
+            Text(cut.offerLine).font(T.caption).foregroundStyle(P.ink2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button("Resume") { state.resumeTask() }.buttonStyle(LinkButton())
+                .help("Asks for it again with the notes it had; part of it may already be done. " + state.effectiveMode.note)
+            Button("Dismiss") { state.dismissResume() }.buttonStyle(LinkButton())
         }
         .accessibilityElement(children: .contain)
     }
