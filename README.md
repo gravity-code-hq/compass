@@ -22,7 +22,7 @@ Compass is a voice and screen agent for Mac that works with any model: OpenAI, A
 
 ## Install
 
-Compass is a Mac app: macOS 14 or later on Apple silicon. Intel Macs are not supported ([see below](#intel-mac)). The current version is 0.4.0 (20 Dec 2026).
+Compass is a Mac app: macOS 14 or later on Apple silicon. Intel Macs are not supported ([see below](#intel-mac)). The current version is 0.5.0 (20 Dec 2026).
 
 <p>
   <a href="https://github.com/gravity-code-hq/compass/releases/latest/download/Compass-macOS.dmg"><img src="https://img.shields.io/badge/Download-Compass%20for%20macOS-black?style=for-the-badge&logo=apple" alt="Download Compass for macOS (DMG)"></a>

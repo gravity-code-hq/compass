@@ -73,9 +73,9 @@ def test_comparison_pages_answer_first_that_compass_runs_on_mac():
 def test_home_page_has_a_dated_whats_new_linking_the_release():
     text = (SITE / "index.html").read_text(encoding="utf-8")
     section = text.split('id="whats-new"', 1)[1].split("<h2", 1)[0]
-    assert "v0.4.0" in text.split('id="whats-new"', 1)[1][:80]
+    assert "v0.5.0" in text.split('id="whats-new"', 1)[1][:80]
     assert "20 Dec 2026" in section
-    assert re.search(REPO_URL + r"/releases/tag/v0\.4\.0", section)
+    assert re.search(REPO_URL + r"/releases/tag/v0\.5\.0", section)
 
 
 def test_llms_txt_says_compass_is_a_mac_app_only():

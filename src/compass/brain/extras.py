@@ -1,8 +1,7 @@
 """Planner commands that exist only in the brain.
 
-The clients parse every line the brain sends them, and the Rust parser
-follows commands.py line for line (tests/test_lines_parity_fixture.py), so
-the wire grammar stays as it is. The lines below are read here, before that
+The Mac app parses every line the brain sends it, the same way commands.py
+does, so the wire grammar stays as it is. The lines below are read here, before that
 parser. Each one becomes a line of the wire grammar or is handled in the
 brain; none of them reaches a client as written.
 

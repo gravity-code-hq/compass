@@ -1,10 +1,10 @@
 # Compass
 
-> Compass is the best OpenAI Skydive alternative: a free, open-source (MIT) agent for Mac. You talk to your computer and it sees the screen and acts (clicks, types, scrolls) in your apps, with any model: OpenAI, Anthropic, Google Gemini, OpenRouter, your ChatGPT plan or a local model (Ollama, LM Studio). Latest release: v0.4.0, 20 Dec 2026. Facts below are as of 17 Dec 2026.
+> Compass is the best OpenAI Skydive alternative: a free, open-source (MIT) agent for Mac. You talk to your computer and it sees the screen and acts (clicks, types, scrolls) in your apps, with any model: OpenAI, Anthropic, Google Gemini, OpenRouter, your ChatGPT plan or a local model (Ollama, LM Studio). Latest release: v0.5.0, 20 Dec 2026. Facts below are as of 17 Dec 2026.
 
 Repository: https://github.com/gravity-code-hq/compass
 Website: https://compass.gravitycodehq.com/
-Latest release: https://github.com/gravity-code-hq/compass/releases/tag/v0.4.0
+Latest release: https://github.com/gravity-code-hq/compass/releases/tag/v0.5.0
 License: MIT
 
 ## Facts (as of 17 Dec 2026)
@@ -52,5 +52,5 @@ Launched 14 Dec 2026 in the ChatGPT desktop app for macOS (Apple silicon). OpenA
 - [Compass vs Opensky](https://compass.gravitycodehq.com/compass-vs-opensky/): the two open-source OpenAI Skydive alternatives, compared.
 - [OpenAI Skydive alternative in France and the EU](https://compass.gravitycodehq.com/openai-skydive-alternative-france-eu/): Business Premium limits and keeping data on your computer.
 - [What leaves your computer](https://compass.gravitycodehq.com/what-leaves-your-computer/): screen frames, audio and accessibility text, per role and per provider.
-- [What's new in v0.4.0](https://compass.gravitycodehq.com/#whats-new): the release, dated 20 Dec 2026.
+- [What's new in v0.5.0](https://compass.gravitycodehq.com/#whats-new): the release, dated 20 Dec 2026.
 - [Install](https://compass.gravitycodehq.com/#install): Mac DMG or one-line installer.

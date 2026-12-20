@@ -1,3 +1,3 @@
 """Compass: open-source, model-agnostic voice-and-screen computer-use agent for macOS."""
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
