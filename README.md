@@ -46,12 +46,9 @@ make app                      # Python brain in .venv + Compass.app, one command
 open app/build/Compass.app
 ```
 
-**First open of the DMG.** Compass is not signed with an Apple Developer ID yet, so macOS blocks the first open:
+**First open of the DMG.** Compass is signed with an Apple Developer ID and notarized by Apple, so it opens like any other downloaded app: drag Compass to Applications, open it, and confirm once that you want to open an app from the internet.
 
-1. Drag Compass to Applications and open it once. macOS says it cannot check it.
-2. Open System Settings > Privacy & Security and click **Open Anyway** (on macOS 14 you can instead right-click the app and choose **Open**).
-
-Once is enough. The one-line installer skips this step: it checks the download against the release's `SHA256SUMS` first and only then clears the quarantine flag on Compass.app.
+The one-line installer checks the download against the release's `SHA256SUMS` before it installs anything.
 
 The app starts its own brain. Before you pick anything, **See it work first** on the first page runs "scroll down" as a dry run: no model, no key, no permission; nothing is captured and nothing leaves your Mac. Onboarding then asks for three permissions, lets you pick a model and paste its key (saved in your login Keychain), tells you plainly what it will send and to whom (see [What leaves your computer](#what-leaves-your-computer)), then runs a **dry run**: Compass plans steps on your real screen and shows where it would act, and clicks nothing. No key yet? Pick **Demo**, a scripted model that needs no key and no network.
 
@@ -547,7 +544,7 @@ Replace the example URL with your gateway URL; for a gateway on another host, us
 
 ## Roadmap
 
-- Signed and notarized app downloads, so you do not need to build the app yourself.
+- A signed Windows installer (the Mac app is signed and notarized).
 - MCP server: more tools and remote brains.
 - More providers and decision backends.
 - Published latency benchmarks across models.

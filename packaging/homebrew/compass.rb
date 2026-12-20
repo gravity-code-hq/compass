@@ -29,9 +29,4 @@ cask "compass" do
     "~/Library/Logs/Compass",
     "~/Library/Preferences/ai.compass.app.plist",
   ]
-
-  caveats <<~EOS
-    Compass is not notarized yet. The first time you open it, macOS blocks it:
-    open System Settings > Privacy & Security and click Open Anyway.
-  EOS
 end
