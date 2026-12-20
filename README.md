@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/compass-logo-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="assets/compass-logo-light.png">
-    <img src="assets/compass-logo-light.png" alt="Compass" width="320">
+    <img src="assets/compass-logo-light.png" alt="Compass" width="390">
   </picture>
 </h1>
 
