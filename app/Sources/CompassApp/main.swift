@@ -463,20 +463,21 @@ enum AppWindows {
     }
 }
 
-/// Menu-bar icon: template outline, with an orange dot during tasks or microphone capture.
+/// Menu-bar icon: Gravity's chevron as a template image, with an orange dot during tasks or microphone capture.
 enum StatusIcon {
     static func image(running: Bool) -> NSImage {
         let size = NSSize(width: 18, height: 18)
         let img = NSImage(size: size, flipped: true) { _ in
-            let k: CGFloat = 14 / 28
+            // The chevron from Gravity's logo (view box 260,260 504x504), fitted to 14 pt inside the 18 pt icon.
+            let k: CGFloat = 14 / 504
+            func pt(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: 2 + (x - 260) * k, y: 2 + (y - 260) * k) }
             let p = NSBezierPath()
-            func pt(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: 2 + x * k, y: 2 + y * k) }
-            p.move(to: pt(3, 3))
-            p.line(to: pt(18.43, 7.34))
-            p.appendArc(withCenter: pt(16, 16), radius: 9 * k, startAngle: atan2(7.34 - 16, 18.43 - 16) * 180 / .pi,
-                        endAngle: atan2(18.43 - 16, 7.34 - 16) * 180 / .pi, clockwise: false)
-            p.close()
-            p.lineWidth = 1.4
+            p.move(to: pt(403, 366))
+            p.line(to: pt(602, 543))
+            p.line(to: pt(403, 698))
+            p.lineWidth = 100 * k
+            p.lineCapStyle = .round
+            p.lineJoinStyle = .round
             NSColor.black.setStroke()
             p.stroke()
             if running {

@@ -5,12 +5,26 @@ import SwiftUI
 typealias P = Theme.Palette
 typealias T = Theme.Typography
 
-/// The Drop as a brand mark.
-struct DropMark: View {
+/// The brand mark: Gravity's orange logo, a rounded tile with a cream chevron.
+/// Geometry from Gravity's 64-unit website icon: tile radius 15; the chevron (403,366 to 602,543 to 403,698,
+/// stroke 100, in a 504-unit box from 260,260) sits in a 46-unit box at (9,9).
+struct BrandMark: View {
     var size: CGFloat = 16
     var body: some View {
-        DropShape().fill(Theme.Gradient.body(for: .idle))
-            .overlay(DropShape().stroke(.white.opacity(0.9), lineWidth: 1))
+        let k = size / 64
+        let c: CGFloat = 46.0 / 504
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: (9 + (x - 260) * c) * k, y: (9 + (y - 260) * c) * k) }
+        return RoundedRectangle(cornerRadius: 15 * k)
+            .fill(Color(red: 0xD5 / 255, green: 0x4B / 255, blue: 0x20 / 255))
+            .overlay(
+                Path { p in
+                    p.move(to: pt(403, 366))
+                    p.addLine(to: pt(602, 543))
+                    p.addLine(to: pt(403, 698))
+                }
+                .stroke(Color(red: 0xFF / 255, green: 0xF6 / 255, blue: 0xE8 / 255),
+                        style: StrokeStyle(lineWidth: 100 * c * k, lineCap: .round, lineJoin: .round))
+            )
             .frame(width: size, height: size)
             .accessibilityHidden(true)
     }

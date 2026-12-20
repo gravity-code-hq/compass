@@ -553,7 +553,7 @@ struct SettingsView: View {
         Form {
             Section {
                 HStack(spacing: 12) {
-                    DropMark(size: 36)
+                    BrandMark(size: 36)
                     VStack(alignment: .leading) {
                         Text("Compass").font(T.title)
                         Text("Version \(Compass.version). Open source, model-agnostic.").font(T.callout).foregroundStyle(P.ink2)
