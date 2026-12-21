@@ -130,7 +130,9 @@ def _key_vendor(spec: str) -> str | None:
         "codex",
     }:
         return None
-    if vendor == "structured":
+    # structured:<provider spec> and planner:<provider spec> (Live on any
+    # model) read the key of the provider they wrap.
+    if vendor in {"structured", "planner"}:
         return _key_vendor(rest)
     if vendor in {"jev", "typesafe"} and rest.startswith("openrouter:"):
         return "openrouter"
