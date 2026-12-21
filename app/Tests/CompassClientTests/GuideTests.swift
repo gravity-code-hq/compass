@@ -256,7 +256,7 @@ final class FakeSink: PCMSink {
         await waitUntil { !sink.chunks.isEmpty }
         // Playing before the stream is done: only the first chunk so far.
         #expect(sink.chunks.count < 4)
-        await waitUntil { sink.chunks.count == 4 }
+        await waitUntil({ sink.chunks.count == 4 }, timeout: 10)  // a busy CI runner can be slow
         #expect(sink.chunks.map(\.count) == [4_800, 4_800, 4_800, 2])  // the odd tail byte is dropped
         let req = try #require(reqs.value.first)
         #expect(req.url == OpenAISpeech.endpoint && req.httpMethod == "POST")

@@ -10,6 +10,15 @@ import UniformTypeIdentifiers
 /// The real writer: small synthetic JPEG frames in, an H.264 .mp4 in a
 /// temporary folder out, read back with AVFoundation. No screen is captured.
 @Suite struct RecordingWriterTests {
+    /// A virtual Mac (GitHub's runners) has no working H.264 encoder: the
+    /// writer cannot finish a file there, so the tests that read one back run
+    /// on real Macs only.
+    static let onVirtualMac: Bool = {
+        var present: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        return sysctlbyname("kern.hv_vmm_present", &present, &size, nil, 0) == 0 && present == 1
+    }()
+
     /// A `width` x `height` JPEG of one gray level (0 black ... 1 white).
     static func jpeg(_ width: Int, _ height: Int, gray: CGFloat) throws -> Data {
         let ctx = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -53,7 +62,7 @@ import UniformTypeIdentifiers
         return (Int(px[0]) * 77 + Int(px[1]) * 150 + Int(px[2]) * 29) >> 8
     }
 
-    @Test func aHandfulOfFramesBecomeAPlayableH264Movie() async throws {
+    @Test(.enabled(if: !onVirtualMac, "needs an H.264 encoder")) func aHandfulOfFramesBecomeAPlayableH264Movie() async throws {
         let (dir, done) = try tempDir()
         defer { done() }
         let url = dir.appendingPathComponent("take.partial.mp4")
@@ -83,7 +92,7 @@ import UniformTypeIdentifiers
         for (got, want) in zip(stamps, [0, 0.5, 1.0, 2.0, 3.0]) { #expect(abs(got - want) < 0.01, "\(stamps)") }
     }
 
-    @Test func aFrameOfAnotherSizeIsFittedIntoTheFirstFramesSize() async throws {
+    @Test(.enabled(if: !onVirtualMac, "needs an H.264 encoder")) func aFrameOfAnotherSizeIsFittedIntoTheFirstFramesSize() async throws {
         let (dir, done) = try tempDir()
         defer { done() }
         let url = dir.appendingPathComponent("resize.partial.mp4")
@@ -114,7 +123,7 @@ import UniformTypeIdentifiers
         #expect(luma(wide, x: 160, y: 20) < 40 && luma(wide, x: 160, y: 220) < 40)
     }
 
-    @Test func oddSidesAreRoundedUpForH264() async throws {
+    @Test(.enabled(if: !onVirtualMac, "needs an H.264 encoder")) func oddSidesAreRoundedUpForH264() async throws {
         let (dir, done) = try tempDir()
         defer { done() }
         let url = dir.appendingPathComponent("odd.partial.mp4")
@@ -142,7 +151,7 @@ import UniformTypeIdentifiers
         #expect(MP4Recording.placement(width: 160, height: 120, canvas: (320, 240)) == CGRect(x: 0, y: 0, width: 320, height: 240))
     }
 
-    @Test func timesThatDoNotRiseStillMakeAValidFile() async throws {
+    @Test(.enabled(if: !onVirtualMac, "needs an H.264 encoder")) func timesThatDoNotRiseStillMakeAValidFile() async throws {
         let (dir, done) = try tempDir()
         defer { done() }
         let url = dir.appendingPathComponent("order.partial.mp4")
@@ -170,7 +179,7 @@ import UniformTypeIdentifiers
 
     /// The whole path with the real writer: a task's frames through the
     /// recorder, on its own queue, into a file named by the start time.
-    @Test func aRecordedTaskIsAPlayableFileNamedByItsStartTime() async throws {
+    @Test(.enabled(if: !onVirtualMac, "needs an H.264 encoder")) func aRecordedTaskIsAPlayableFileNamedByItsStartTime() async throws {
         let (dir, done) = try tempDir()
         defer { done() }
         let folder = dir.appendingPathComponent("Recordings")
