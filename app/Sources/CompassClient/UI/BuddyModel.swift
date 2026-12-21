@@ -4,25 +4,13 @@ import CompassCore
 import QuartzCore
 import SwiftUI
 
-/// State of the companion and everything around it (label pill, bubble,
+/// State of the overlay anchor and everything around it (label pill, bubble,
 /// confirmation pill, ink). Positions are Quartz global points. Advanced at
 /// 60 Hz by `OverlayController`; views read `pose` and the published fields.
 public final class BuddyModel: ObservableObject {
     public struct Pose: Equatable {
         public var tip: CGPoint = .zero
-        public var tilt: Double = 0
-        public var scale: Double = 1
-        public var breath: Double = 0  // 0...1
-        public var trail: [TrailDot] = []
-        public var shake: CGFloat = 0
         public var time: Double = 0
-    }
-
-    public struct TrailDot: Equatable, Identifiable {
-        public var id: Int
-        public var point: CGPoint
-        public var size: CGFloat
-        public var alpha: Double
     }
 
     public struct Bubble: Equatable {
@@ -97,8 +85,6 @@ public final class BuddyModel: ObservableObject {
     @Published public var confirm: Confirm?
     @Published public var micLevel: Double = 0
     @Published public var ink: [Ink] = []
-    @Published public var visible = true
-    @Published public private(set) var burstStart: Double?
     @Published public private(set) var ripple: (point: CGPoint, time: Double)? {
         didSet {}
     }
@@ -113,8 +99,6 @@ public final class BuddyModel: ObservableObject {
     var landing: [(Double, () -> Void)] = []
     var velocity = CGPoint.zero
     var lastAdvance: Double = 0
-    var lastStateChange: Double = 0
-    var errorStart: Double?
     var stateReset: Double?
     var rawLevel: Double = 0
 
@@ -137,11 +121,8 @@ public final class BuddyModel: ObservableObject {
         state = s
         labelText = text ?? s.word
         if changed {
-            lastStateChange = Self.now
             Announcer.shared.announce("Compass is \(labelText.isEmpty ? "idle" : labelText)")
         }
-        errorStart = s == .error ? Self.now : nil
-        if s == .done { burstStart = Self.now }
         stateReset = (s == .error || s == .done) ? Self.now + 4 : nil
         if s != .waiting, let c = confirm {
             // Never drop a pending confirmation silently: the brain is blocked
@@ -234,7 +215,7 @@ public final class BuddyModel: ObservableObject {
         tracePath = nil
     }
 
-    /// While set and in the future, the companion stays where it landed
+    /// While set and in the future, the anchor stays where it landed
     /// instead of following the pointer (a Guide point).
     public private(set) var holdUntil: Double?
 
@@ -268,17 +249,12 @@ public final class BuddyModel: ObservableObject {
         previewing = false
         holdUntil = nil
         let home = CGPoint(x: pointer.x + Theme.Buddy.restOffset.width, y: pointer.y + Theme.Buddy.restOffset.height)
-        var p = pose
-        p.trail = []
-        p.tilt = 0
-        p.scale = 1
         if Theme.Motion.reduce {
-            p.tip = home
+            pose.tip = home
             flight = nil
         } else {
-            flight = Flight.plan(from: p.tip, to: home, at: Self.now)
+            flight = Flight.plan(from: pose.tip, to: home, at: Self.now)
         }
-        pose = p
         flightRipples = false
     }
 
@@ -314,7 +290,7 @@ public final class BuddyModel: ObservableObject {
 
     var tracePath: (points: [CGPoint], start: Double, duration: Double)?
 
-    /// Async variant for the executor: returns once the Drop has landed.
+    /// Async variant for the executor: returns once the anchor has landed.
     public func flyAndLand(to target: CGPoint) async {
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
             DispatchQueue.main.async { self.fly(to: target) { c.resume() } }
@@ -339,21 +315,11 @@ public final class BuddyModel: ObservableObject {
             flight = nil  // landed on the pen's start
             let done = t >= tr.start + tr.duration
             p.tip = (done ? tr.points.last : Polyline.point(tr.points, at: (t - tr.start) / max(tr.duration, 0.01))) ?? p.tip
-            p.trail = []
-            p.tilt = 0
-            p.scale = 1
             if done { tracePath = nil }
         } else if let f = flight {
-            let pz = f.pose(at: t)
-            p.tip = pz.point
-            p.tilt = pz.tilt
-            p.scale = pz.scale
-            p.trail = f.trail(at: t).enumerated().map { TrailDot(id: $0.offset, point: $0.element.0, size: $0.element.1, alpha: $0.element.2) }
+            p.tip = f.position(at: t)
             if f.finished(at: t) {
                 flight = nil
-                p.trail = []
-                p.tilt = 0
-                p.scale = 1
                 if flightRipples { clickRipple(at: f.end) }
             }
         } else if followPointer && state != .working && state != .waiting && !(holdUntil.map { t < $0 } ?? false) {
@@ -364,7 +330,6 @@ public final class BuddyModel: ObservableObject {
             let ay = k * (target.y - p.tip.y) - damp * velocity.y
             velocity = CGPoint(x: velocity.x + ax * dt, y: velocity.y + ay * dt)
             p.tip = CGPoint(x: p.tip.x + velocity.x * dt, y: p.tip.y + velocity.y * dt)
-            p.trail = []
         }
         // landing callbacks
         if !landing.isEmpty {
@@ -372,25 +337,12 @@ public final class BuddyModel: ObservableObject {
             landing.removeAll { $0.0 <= t }
             due.forEach { $0.1() }
         }
-        // idle breathing 2 s after the last state change
-        if !Theme.Motion.reduce, flight == nil, t - lastStateChange > 2 {
-            p.breath = (1 - cos(2 * .pi * (t - lastStateChange - 2) / Theme.Buddy.breathPeriod)) / 2
-        } else {
-            p.breath = 0
-        }
-        // error shake: 3 cycles, 6 pt, 0.4 s
-        if let e = errorStart, t - e < 0.4, !Theme.Motion.reduce {
-            p.shake = 6 * sin((t - e) / 0.4 * 3 * 2 * .pi) * (1 - (t - e) / 0.4)
-        } else {
-            p.shake = 0
-        }
         if let r = stateReset, t > r { stateReset = nil; set(state: .idle, text: "") }
         if let b = bubble, b.expired(at: t) { bubble = nil }
         if let c = confirm, c.remaining(at: t) <= 0 { answerConfirm(false) }  // time-out means no
         if ink.contains(where: { $0.until < t }) { ink.removeAll { $0.until < t } }
         if let h = holdUntil, t >= h { holdUntil = nil; velocity = .zero }
         if let r = ripple, t - r.time > 0.6 { ripple = nil }
-        if let b = burstStart, t - b > 0.7 { burstStart = nil }
         pose = p
     }
 }

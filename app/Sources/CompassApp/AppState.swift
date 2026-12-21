@@ -188,8 +188,6 @@ final class AppState: ObservableObject {
             session?.confirmCountdown = Double(countdown)
         }
     }
-    @Published var showBuddy: Bool { didSet { defaults.set(showBuddy, forKey: "showBuddy"); overlay.model.visible = showBuddy } }
-    @Published var followCursor: Bool { didSet { defaults.set(followCursor, forKey: "followCursor"); overlay.model.followPointer = followCursor } }
     @Published var speed: Double { didSet { defaults.set(speed, forKey: "speed") } }
     @Published var letModelSeeCompass: Bool { didSet { defaults.set(letModelSeeCompass, forKey: "seeCompass") } }
     /// Drawings (Settings > General): the model may draw on screen, sees its
@@ -414,7 +412,7 @@ final class AppState: ObservableObject {
     /// Writes what the app found for `compass-client doctor`; replaced in tests so no file is written.
     var recordReadiness: (InputReadiness.Status) -> Void = { InputReadiness.write($0) }
     /// `--self-test` sessions: no screen capture (plain gray frames instead),
-    /// no input tap, no Drop flight and no voice, so its dry run asks for no
+    /// no input tap, no overlay flight and no voice, so its dry run asks for no
     /// permission, records nothing, draws nothing on screen and stays silent.
     var quietSessions = false
     var pendingText: [PendingText] = []
@@ -495,8 +493,6 @@ final class AppState: ObservableObject {
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
         let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
         countdown = min(10, max(1, storedCountdown))
-        showBuddy = d.object(forKey: "showBuddy") as? Bool ?? true
-        followCursor = d.object(forKey: "followCursor") as? Bool ?? true
         speed = d.object(forKey: "speed") as? Double ?? 0.5
         letModelSeeCompass = d.bool(forKey: "seeCompass")
         drawingOn = d.object(forKey: "drawingOn") as? Bool ?? true

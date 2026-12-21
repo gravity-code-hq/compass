@@ -25,8 +25,7 @@ enum OnboardingRender {
     /// `--shot onboarding-<name>`; the old seven-page names still work.
     nonisolated static func step(named n: String) -> OnboardingStep {
         switch n {
-        case "share": return .share
-        case "permissions": return .permissions
+        case "share", "permissions": return .permissions
         case "voice": return .voice
         case "modes", "try", "practice": return .practice
         default: return .agent  // "", "agent", "model"
@@ -65,8 +64,6 @@ enum OnboardingRender {
         Shot(name: "1-agent-checking", step: .agent) { s in
             s.agentAccounts = Dictionary(uniqueKeysWithValues: AgentCLI.allCases.map { ($0, AgentAccount.checking) })
         },
-        Shot(name: "1-share", step: .share),
-        Shot(name: "1-share-private", step: .share) { s in s.captureMode = .app; s.privateApp = "Safari" },
         Shot(name: "2-permissions", step: .permissions),
         Shot(name: "2-permissions-none", step: .permissions, grants: [false, false, false]),
         Shot(name: "2-permissions-all", step: .permissions, grants: [true, true, true]),
@@ -119,6 +116,7 @@ enum OnboardingRender {
         for shot in shots {
             for scheme in [ColorScheme.light, .dark] {
                 reset(state)
+                if shot.step == .permissions { state.consent = Disclosure.Consent() }
                 shot.setup(state)
                 let appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
                 app.appearance = appearance

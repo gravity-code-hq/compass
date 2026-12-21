@@ -68,16 +68,11 @@ public enum DrawShots {
         public var items: [DrawItem]
         public var time: Double
         public var hover: String?
-        public var flight: (from: CGPoint, to: CGPoint, progress: Double)?
-        public var companion: CGPoint?
         public var dark = false
-        public init(items: [DrawItem], time: Double = 3, hover: String? = nil, flight: (from: CGPoint, to: CGPoint, progress: Double)? = nil,
-                    companion: CGPoint? = nil, dark: Bool = false) {
+        public init(items: [DrawItem], time: Double = 3, hover: String? = nil, dark: Bool = false) {
             self.items = items
             self.time = time
             self.hover = hover
-            self.flight = flight
-            self.companion = companion
             self.dark = dark
         }
     }
@@ -85,16 +80,6 @@ public enum DrawShots {
     @MainActor
     public static func scene(_ s: Scene, fixture: CGImage?, size: CGSize, windowOrigin: CGPoint, scale: CGFloat = 2) -> CGImage? {
         let bounds = CGRect(origin: .zero, size: size)
-        var tip: CGPoint?
-        var trail: [(CGPoint, CGFloat, Double)] = []
-        if let f = s.flight {
-            let fl = Flight.plan(from: f.from, to: f.to, at: 0)
-            let t = f.progress * fl.duration
-            tip = fl.pose(at: t).point
-            trail = fl.trail(at: t)
-        } else if let c = s.companion {
-            tip = c
-        }
         let view = ZStack(alignment: .topLeading) {
             LinearGradient(colors: s.dark ? [Color(white: 0.16), Theme.Palette.stratos] : [Color(red: 0.80, green: 0.86, blue: 0.95),
                                                                                          Color(red: 0.97, green: 0.84, blue: 0.75)],
@@ -103,16 +88,6 @@ public enum DrawShots {
                 .offset(x: windowOrigin.x, y: windowOrigin.y)
             DrawLayerContent(items: s.items, time: s.time, bounds: bounds, hover: s.hover,
                              pointer: CGPoint(x: size.width - 40, y: 40), reduceMotion: false)
-            if let tip {
-                Canvas { ctx, _ in
-                    for (p, d, a) in trail {
-                        ctx.fill(Path(ellipseIn: CGRect(x: p.x - d / 2, y: p.y - d / 2, width: d, height: d)),
-                                 with: .color(Theme.Palette.canopy.opacity(a)))
-                    }
-                }
-                BuddyView(state: .working, time: s.time)
-                    .position(x: tip.x - 3 + 14, y: tip.y - 3 + 14)
-            }
         }
         .environment(\.colorScheme, s.dark ? .dark : .light)
         return render(view.frame(width: bounds.width, height: bounds.height), size: size, scale: scale)

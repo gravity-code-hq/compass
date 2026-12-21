@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-/// The Drop's flight from S to T: a quadratic Bezier that always arcs over
+/// The overlay anchor's flight from S to T: a quadratic Bezier that always arcs over
 /// (up the screen) to the target of an action. Coordinates are
 /// Quartz global points (Y down). Pure math, unit tested.
 public struct Flight: Equatable, Sendable {
@@ -36,36 +36,6 @@ public struct Flight: Equatable, Sendable {
         return CGPoint(x: a * start.x + b * control.x + c * end.x, y: a * start.y + b * control.y + c * end.y)
     }
 
-    public func tangent(_ e: Double) -> CGPoint {
-        CGPoint(x: 2 * (1 - e) * (control.x - start.x) + 2 * e * (end.x - control.x),
-                y: 2 * (1 - e) * (control.y - start.y) + 2 * e * (end.y - control.y))
-    }
-
-    /// Position, tilt (degrees) and scale of the Drop at `time`.
-    public func pose(at time: Double) -> (point: CGPoint, tilt: Double, scale: Double) {
-        let u = progress(at: time)
-        let e = Self.easeInOutCubic(u)
-        let tan = tangent(e)
-        // Rotate toward travel; the Drop's tip points up-left (-135 deg) at rest.
-        var angle = atan2(tan.y, tan.x) * 180 / .pi + 135
-        while angle > 180 { angle -= 360 }
-        while angle < -180 { angle += 360 }
-        let w = sin(.pi * u)
-        let tilt = max(-Theme.Buddy.maxTilt, min(Theme.Buddy.maxTilt, angle * w))
-        return (point(e), tilt, 1 + 0.12 * w)
-    }
-
-    /// Trail samples behind the Drop: (point, diameter, opacity), newest first.
-    public func trail(at time: Double) -> [(CGPoint, CGFloat, Double)] {
-        guard !finished(at: time) else { return [] }
-        var out: [(CGPoint, CGFloat, Double)] = []
-        let n = Theme.Buddy.trailSamples
-        for i in 1...n {
-            let t = time - Double(i) * Theme.Buddy.trailStep
-            guard t > startTime else { break }
-            let k = Double(i - 1) / Double(n - 1)
-            out.append((point(Self.easeInOutCubic(progress(at: t))), CGFloat(7 - 6 * k), 0.45 * (1 - k)))
-        }
-        return out
-    }
+    /// Where the anchor is at `time`.
+    public func position(at time: Double) -> CGPoint { point(Self.easeInOutCubic(progress(at: time))) }
 }

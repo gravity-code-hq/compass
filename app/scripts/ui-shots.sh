@@ -24,15 +24,6 @@ shot_overlay() {  # state theme delay
   echo "$OUT/overlay-$1-$2.png"
 }
 
-shot_sheet() {  # theme
-  "$COMPASS_CLIENT" overlay-demo --sheet --theme "$1" --seconds 3.5 --frame-file "$FRAME" >/dev/null 2>&1 &
-  pid=$!
-  sleep 2
-  screencapture -x -o -l "$(cat "$FRAME")" "$OUT/buddy-states-$1.png"
-  wait "$pid" 2>/dev/null || true
-  echo "$OUT/buddy-states-$1.png"
-}
-
 shot_window() {  # name theme
   "$APP" --shot "$1" --theme "$2" --frame-file "$FRAME" >/dev/null 2>&1 &
   pid=$!
@@ -43,7 +34,6 @@ shot_window() {  # name theme
 }
 
 if [ "$WHAT" = overlay ] || [ "$WHAT" = all ]; then
-  for theme in light dark; do shot_sheet "$theme"; done
   shot_overlay listening light 1.6
   shot_overlay thinking light 1.6
   shot_overlay working light 1.05
@@ -55,7 +45,7 @@ if [ "$WHAT" = overlay ] || [ "$WHAT" = all ]; then
 fi
 if [ "$WHAT" = windows ] || [ "$WHAT" = all ]; then
   for theme in light dark; do
-    for w in popover popover-demo onboarding onboarding-model onboarding-share onboarding-permissions onboarding-voice onboarding-modes onboarding-try disclosure settings history; do shot_window "$w" "$theme"; done
+    for w in popover popover-demo onboarding onboarding-model onboarding-permissions onboarding-voice onboarding-modes onboarding-try disclosure settings history; do shot_window "$w" "$theme"; done
   done
 fi
 rm -f "$FRAME"

@@ -5,7 +5,7 @@ import CompassClient
 import CompassCore
 import SwiftUI
 
-// Compass: menu-bar app. The Drop lives on screen; this shell is the quiet
+// Compass: menu-bar app. The overlay lives on screen; this shell is the quiet
 // utility around it (popover, onboarding, settings, history).
 //
 //   Compass.app                      normal launch
@@ -87,8 +87,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.behavior = .transient
         popover.delegate = self
 
-        state.overlay.model.visible = state.showBuddy
-        state.overlay.model.followPointer = state.followCursor
         state.overlay.show()
         indicatorObserver = state.$status.combineLatest(state.$live, state.$captureMode, state.$privateApp)
             .combineLatest(state.$label, state.$listening)
@@ -122,7 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     /// Settings > General > Run onboarding again: a fresh flow from the welcome.
-    /// The consent already given stays; the disclosure page asks again only for a new company.
+    /// The consent already given stays; Permissions asks again only for a new company.
     func rerunOnboarding() {
         windows["settings"]?.close()
         windows["onboarding"]?.close()

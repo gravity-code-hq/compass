@@ -25,7 +25,7 @@ struct Args {
 
     init(_ argv: [String]) {
         var i = 0
-        let flagNames: Set<String> = ["overlay", "drive-consent", "json", "no-capture", "help", "no-ax", "sheet", "in-app-frame", "full-display", "live", "speak", "rect"]
+        let flagNames: Set<String> = ["overlay", "drive-consent", "json", "no-capture", "help", "no-ax", "in-app-frame", "full-display", "live", "speak", "rect"]
         while i < argv.count {
             let a = argv[i]
             if a.hasPrefix("--") {
@@ -64,7 +64,7 @@ usage: compass-client <command> [options]
   locate        print an element's center in frame pixels
   read          print an element's value
   elements      print the element table the client sends; act on it by id
-  overlay-demo  show the overlay states (companion, bubble, pill, ink)
+  overlay-demo  show the overlay states (bubble, pill, ink)
   draw-shots    render every drawing over FixtureApp offscreen (PNG files)
   doctor       check permissions and displays
   update       check, download, install or roll back an update

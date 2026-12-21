@@ -8,9 +8,9 @@ import SwiftUI
 /// the way a first launch would, without touching the user's setup.
 ///
 /// It walks the onboarding to the model page, picks the Demo model the way
-/// the "Use the Demo model" button does, then shows the disclosure page and
+/// the "Use the Demo model" button does, then shows Permissions and
 /// asks for the dry run before accepting it: the gate must hold (no brain, no
-/// session, so no frame). It then accepts the way "I understand" does, and the
+/// session, so no frame). It then accepts the way "Agree and continue" does, and the
 /// waiting first-run dry run starts: the app starts its own brain (the bundled
 /// one in a DMG build) on a free loopback port and waits for the scripted plan
 /// to finish. Settings live in a
@@ -59,10 +59,10 @@ enum SelfTest {
         state.showDisclosure = { disclosureRequests += 1 }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
             png(w, to: out.appendingPathComponent("onboarding-model.png"))
-            // Onboarding, share page: the disclosure. Ask for the dry run
+            // Onboarding, Permissions: the disclosure. Ask for the dry run
             // before accepting it: the gate must hold (no brain, no session,
             // so no frame) and ask for the disclosure instead.
-            w.contentViewController = NSHostingController(rootView: OnboardingView(state: state, flow: .walked(to: .share)))
+            w.contentViewController = NSHostingController(rootView: OnboardingView(state: state, flow: .walked(to: .permissions)))
             result["disclosure_accepted_at_start"] = state.disclosureAccepted
             state.runDemo()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
@@ -70,7 +70,7 @@ enum SelfTest {
                 let held = !state.disclosureAccepted && state.session == nil && !state.brain.running
                     && state.brain.lastCommand == nil && state.needsDisclosure && disclosureRequests > 0
                 result["disclosure_gate_held"] = held
-                // "I understand" (ShareConsent) calls acceptDisclosure(); the
+                // "Agree and continue" calls acceptDisclosure(); the
                 // waiting dry run then connects. Onboarding, dry-run page.
                 started = Date()
                 state.acceptDisclosure()

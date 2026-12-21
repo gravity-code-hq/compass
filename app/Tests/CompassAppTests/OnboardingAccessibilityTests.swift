@@ -49,7 +49,6 @@ func onboardingState() -> AppState {
     s.speechModel = ""
     s.provider = "OpenAI"
     s.model = "gpt-6-luna"
-    s.captureMode = .screen
     s.voiceOn = true
     s.consent = Disclosure.Consent(accepted: Set(s.recipients(includeLive: false)))
     return s
@@ -79,8 +78,6 @@ func spoken(_ step: OnboardingStep, _ state: AppState) async -> [OBAccessibility
 let expectedLabels: [OnboardingStep: [String]] = [
     .agent: ["Step 1 of 3: Agent", "Pick your agent", "See it work first: try scroll down", "Signed in on this Mac", "Use ChatGPT", "Check again",
              "Configure manually", "Just looking? Use the Demo model", "Skip", "Continue"],
-    .share: ["Step 1 of 3: Agent, what is sent", "What is sent, and to whom", "Compass sends your screen",
-             "Share: Whole screen", "Share: Private mode: one app", "Back", "I understand"],
     .permissions: ["Step 2 of 3: Permissions", "Let Compass see, hear and act", "Accessibility: ", "Screen Recording: ",
                    "Microphone: ", "Back", "Continue"],
     .voice: ["Step 3 of 3: Voice", "Talk to it", "to talk, in any app", "Speech to text", "Download Parakeet v3",
@@ -109,20 +106,40 @@ let expectedLabels: [OnboardingStep: [String]] = [
 }
 
 @MainActor
-@Test func skipIsNeverOfferedOnTheDisclosureOrPermissions() async {
+@Test func skipIsNeverOfferedOnPermissions() async {
     let state = onboardingState()
     for step in OnboardingStep.allCases {
         let offersSkip = await spoken(step, state).contains { $0.control && $0.label == "Skip" }
         #expect(offersSkip == OnboardingFlow.walked(to: step).canSkip, "\(step.name)")
-        if step == .share || step == .permissions { #expect(!offersSkip, "\(step.name) offers Skip") }
+        if step == .permissions { #expect(!offersSkip, "\(step.name) offers Skip") }
     }
 }
 
 @MainActor
-@Test func theDisclosureShownIsTheDisclosureTextWordForWord() async {
+@Test func permissionsAsksForConsentWithoutASharingPicker() async {
     let state = onboardingState()
-    let entries = await spoken(.share, state)
+    state.consent = Disclosure.Consent()
+    #expect(state.captureMode == .screen)
+    let entries = await spoken(.permissions, state)
     #expect(entries.contains { $0.label == state.disclosureText })
+    #expect(entries.contains { $0.control && $0.label == "Agree and continue" })
+    #expect(!entries.contains { $0.control && $0.label.hasPrefix("Share:") })
+    #expect(!state.disclosureAccepted)
+}
+
+@MainActor
+@Test func privateModeSurvivesRerunningOnboarding() async {
+    let original = onboardingState()
+    original.onboarded = true
+    original.captureMode = .app
+    original.privateApp = "Safari"
+    let state = AppState(store: original.defaults)
+    state.keyIsSaved = { _ in false }
+    state.consent = Disclosure.Consent()
+    let entries = await spoken(.permissions, state)
+    #expect(!entries.contains { $0.control && $0.label.contains("App to share") })
+    #expect(state.captureMode == .app)
+    #expect(state.sharedApp == "Safari")
 }
 
 @MainActor

@@ -886,14 +886,9 @@ import Testing
         let f = Flight.plan(from: s, to: t, at: 0)
         #expect(f.control.y < 500)  // over, never under
         #expect(f.duration >= 0.55 && f.duration <= 1.2)
-        let end = f.pose(at: f.duration)
-        #expect(abs(end.point.x - 700) < 0.01 && abs(end.point.y - 500) < 0.01)
-        let mid = f.pose(at: f.duration / 2)
-        #expect(mid.point.y < 500)
-        #expect(abs(mid.scale - 1.12) < 0.01)
-        #expect(abs(mid.tilt) <= Theme.Buddy.maxTilt)
-        #expect(!f.trail(at: f.duration / 2).isEmpty)
-        #expect(f.trail(at: f.duration + 0.1).isEmpty)
+        let end = f.position(at: f.duration)
+        #expect(abs(end.x - 700) < 0.01 && abs(end.y - 500) < 0.01)
+        #expect(f.position(at: f.duration / 2).y < 500)
         // also arcs up when flying right-to-left
         #expect(Flight.plan(from: t, to: s, at: 0).control.y < 500)
     }
